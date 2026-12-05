@@ -230,7 +230,7 @@ authentication with user name `admin` and this password. If no password is
 set, requests from untrusted clients are refused with 403 Forbidden.
 
 **`allow_origin`**: off by default: no CORS header and no preflight answer. Set
-it, for example to `"http://192.168.1.20:8080"`, only for a browser page served
+it, for example to `"http://panel.example:8080"`, only for a browser page served
 from another origin that must call the API; it is then sent as the
 `Access-Control-Allow-Origin` header on API responses, and `*` allows any
 origin.
