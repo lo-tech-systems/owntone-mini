@@ -363,8 +363,8 @@ def s14(side):
         """Lost while streaming: the live RTSP connection is reset (a volume
         change makes owntone send at once rather than at its next
         keepalive), the fault lifted, the session recovered; then lost
-        again, which must count from 1 again (audio flowing resets the
-        retry budget). Stop by deselect."""
+        again 11 s later, past the 10 s of streaming that resets the retry
+        budget, which must count from 1 again. Stop by deselect."""
         ctx.play()
         ctx.start(name)
         ctx.sleep(3)
@@ -378,7 +378,7 @@ def s14(side):
             ctx.fault(name, "poke")
             ctx.event(name, "streaming", timeout=20)
             ctx.mark("recovered %d" % n)
-            ctx.sleep(4)
+            ctx.sleep(11 if n == 1 else 4)
         ctx.snapshot("recovered twice")
         ctx.stop(name)
         ctx.put(name, volume=50)
