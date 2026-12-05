@@ -239,6 +239,12 @@
 // progress metadata at regular intervals reduces the problem. The below
 // interval was determined via testing, see:
 // https://github.com/owntone/owntone-server/issues/734#issuecomment-622959334
+// A session is in trouble while its anchor is unanswered or waiting to be
+// retried, or while the oldest byte in its buffered send queue is this old:
+// the link is not carrying the stream, so the heavy metadata pushes are kept
+// off the control connection until it is. On a healthy link the queue age is
+// a few milliseconds at most (the kernel holds the first quarter second)
+#define AIRPLAY_TROUBLE_QUEUE_AGE_MS  1000
 #define AIRPLAY_KEEP_ALIVE_INTERVAL   25
 
 // How long a stop waits for the answer to its TEARDOWN before the session is
@@ -731,6 +737,11 @@ struct airplay_session
   // One-shot timer that follows up a track-change push with artwork ~1s
   // later (see np_artwork_cb() for the full rationale).
   struct event *np_artwork_ev;
+  // Light control traffic: a metadata push skipped while the session was in
+  // trouble is owed and sent once the trouble ends; metadata_light says the
+  // "light control traffic" line has been logged for the open episode
+  bool metadata_stale;
+  bool metadata_light;
 
   /* Pairing, see pair.h */
   enum pair_type pair_type;
@@ -2096,6 +2107,56 @@ deferred_session_failure(struct airplay_session *session)
   evtimer_add(session->deferredev, &tv);
 }
 
+static int
+airplay_metadata_send_generic(struct airplay_session *session, struct output_metadata *metadata, bool only_progress);
+
+// Whether the session is in trouble for the control-traffic rule, see
+// AIRPLAY_TROUBLE_QUEUE_AGE_MS
+static bool
+session_in_trouble(struct airplay_session *session, uint64_t now_ms)
+{
+  if (session->anchor_state == ANCHOR_IN_FLIGHT || session->anchor_state == ANCHOR_RETRY_WAIT)
+    return true;
+
+  return session->buffered && airplay_buffered_queue_age_ms(session->buffered, now_ms) >= AIRPLAY_TROUBLE_QUEUE_AGE_MS;
+}
+
+// A heavy push is about to be made: true when it must be skipped, in which
+// case it is owed
+static bool
+metadata_push_skipped(struct airplay_session *session)
+{
+  if (!session_in_trouble(session, monotonic_ms()))
+    return false;
+
+  session->metadata_stale = true;
+  if (!session->metadata_light)
+    {
+      session->metadata_light = true;
+      DPRINTF(E_INFO, L_AIRPLAY, "Light control traffic to '%s' while its stream is in trouble\n", session->devname);
+    }
+  return true;
+}
+
+// The trouble may be over: sends the push that was owed, once
+static void
+metadata_trouble_ended(struct airplay_session *session, uint64_t now_ms)
+{
+  if (!session->metadata_light || session_in_trouble(session, now_ms))
+    return;
+
+  session->metadata_light = false;
+  if (!session->metadata_stale)
+    return;
+
+  session->metadata_stale = false;
+  if (!airplay_cur_metadata || !(session->state & AIRPLAY_STATE_F_CONNECTED) || !session->wanted_metadata)
+    return;
+
+  DPRINTF(E_DBG, L_AIRPLAY, "Sending the metadata '%s' missed while in trouble\n", session->devname);
+  airplay_metadata_send_generic(session, airplay_cur_metadata, false);
+}
+
 // Fires ~5s after a track-change NowPlayingInfo push and sends the same
 // payload again, built fresh from airplay_cur_metadata at request time, so a
 // track change during the wait re-asserts the NEW track, which is always
@@ -2117,6 +2178,8 @@ np_reassert_cb(int fd, short what, void *arg)
   if (!(session->state & AIRPLAY_STATE_F_CONNECTED))
     return;
   if (!(session->wanted_metadata & AIRPLAY_MD_WANTS_NOWPLAYING) || !session->mrp || !airplay_cur_metadata)
+    return;
+  if (metadata_push_skipped(session))
     return;
 
   // Re-assert as a full-body mergePolicy "update" with the canonical
@@ -2151,6 +2214,8 @@ np_artwork_cb(int fd, short what, void *arg)
   if (!(session->state & AIRPLAY_STATE_F_CONNECTED))
     return;
   if (!(session->wanted_metadata & AIRPLAY_MD_WANTS_NOWPLAYING) || !session->mrp || !airplay_cur_metadata)
+    return;
+  if (metadata_push_skipped(session))
     return;
 
   session->mrp->omit_artwork = false;
@@ -2774,6 +2839,10 @@ airplay_metadata_send_generic(struct airplay_session *session, struct output_met
 {
   struct airplay_metadata *rmd = metadata->priv;
 
+  // A progress-only send is a few bytes and is always made
+  if (!only_progress && metadata_push_skipped(session))
+    return 0;
+
   if (session->wanted_metadata & AIRPLAY_MD_WANTS_PROGRESS)
     {
       DPRINTF(E_DBG, L_AIRPLAY, "SET_PARAMETER (progress): Sending SET_PARAMETER (progress) to '%s'\n",
@@ -2854,12 +2923,14 @@ airplay_metadata_keep_alive_send(struct airplay_session *session)
   // one-shot re-assert. Kept intentionally simple (no drop detection) because
   // the cost is one extra push per interval against a session that is already
   // idling.
-  if ((session->wanted_metadata & AIRPLAY_MD_WANTS_NOWPLAYING) && session->mrp && airplay_cur_metadata)
+  if ((session->wanted_metadata & AIRPLAY_MD_WANTS_NOWPLAYING) && session->mrp && airplay_cur_metadata
+      && !metadata_push_skipped(session))
     {
       // Full-body "update" merge, same as the 5s re-assert.
       session->mrp->omit_artwork = false;
       session->mrp->merge_update = true;
       sequence_start(AIRPLAY_SEQ_SEND_NOWPLAYING, session, airplay_cur_metadata, "POST /command (NowPlayingInfo keepalive)");
+      session->metadata_stale = false;
     }
 }
 
@@ -3476,13 +3547,22 @@ buffered_frame_send(struct airplay_master_session *ams, uint8_t *buf, int len)
       if (ams->buffered_marker_pending)
 	DPRINTF(E_INFO, L_AIRPLAY, "First buffered frame to '%s': seq %u, rtptime %u, len %d\n",
 	        session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, len);
-      else if ((ams->buffered_seqnum % 250) == 0 && logger_wants(E_DBG, L_AIRPLAY))
+      else if ((ams->buffered_seqnum % 250) == 0)
 	{
-	  char diag[160];
+	  if (logger_wants(E_DBG, L_AIRPLAY))
+	    {
+	      char diag[160];
 
-	  airplay_buffered_describe(session->buffered, diag, sizeof(diag));
-	  DPRINTF(E_DBG, L_AIRPLAY, "Buffered stream to '%s': seq %u, rtptime %u, send queue %zu bytes, %s\n",
-	          session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, airplay_buffered_pending(session->buffered), diag);
+	      airplay_buffered_describe(session->buffered, diag, sizeof(diag));
+	      DPRINTF(E_DBG, L_AIRPLAY, "Buffered stream to '%s': seq %u, rtptime %u, send queue %zu bytes, %s\n",
+	              session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, airplay_buffered_pending(session->buffered), diag);
+	    }
+
+	  // The link may have drained since a push was skipped: this is the
+	  // cheapest place to notice, and it costs a clock read only while a
+	  // push is owed
+	  if (session->metadata_light)
+	    metadata_trouble_ended(session, monotonic_ms());
 	}
 
       wrote = true;
@@ -6332,6 +6412,8 @@ response_handler_send_anchor(struct evrtsp_request *req, struct airplay_session 
 
       DPRINTF(E_INFO, L_AIRPLAY, "SETRATEANCHORTIME accepted by '%s' after %" PRIu64 " ms\n", session->devname, answer_ms);
       DPRINTF(E_DBG, L_AIRPLAY, "SETRATEANCHORTIME accepted by '%s': %s\n", session->devname, stats_desc);
+
+      metadata_trouble_ended(session, monotonic_ms());
 
       // A session held before its anchor was accepted is paused now, so it
       // does not sit armed with an empty buffer
