@@ -4192,11 +4192,10 @@ speaker_get_byaddress(void *arg, int *retval)
   bool match_v6;
   uint32_t i;
 
+  // Hidden group members report from their own addresses, so this lookup does
+  // not filter on visibility; only the index does.
   for (device = outputs_list(), i = 0; device; device = device->next)
     {
-      if (!speaker_visible(device))
-        continue;
-
       match_v4 = device->v4_address && (strcmp(spk_param->address, device->v4_address) == 0);
       match_v6 = device->v6_address && (strcmp(spk_param->address, device->v6_address) == 0);
       if (match_v4 || match_v6)
@@ -4206,7 +4205,8 @@ speaker_get_byaddress(void *arg, int *retval)
 	  return COMMAND_END;
 	}
 
-      i++;
+      if (speaker_visible(device))
+	i++;
     }
 
   *retval = -1;

@@ -75,7 +75,9 @@ or someone presses a button on its remote. owntone-mini answers the receiver
 as before but no longer acts on them: playback and the selected outputs do not
 change. The command is reported on the [event channel](../event-channel.md) for
 a supervisor to decide what to do with it. A volume change made on a receiver
-is applied and also reported there.
+is applied and also reported there. Receivers report a volume change to the
+daemon over HTTP (the remote-control port); requests are accepted only from the
+address of a receiver in the outputs list, and any other address gets 403.
 
 ## Now Playing on Apple TV
 

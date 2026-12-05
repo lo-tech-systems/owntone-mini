@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <strings.h>
 #include <inttypes.h>
 
 #include "httpd_internal.h"
@@ -366,6 +367,24 @@ static struct httpd_uri_map dacp_handlers[] =
 
 /* --------------------------------- DACP ------------------------------------- */
 
+// Whether the request comes from the address of a receiver in the outputs
+// list, hidden group members included. A v4 client on the v6 listener shows up
+// as an IPv4-mapped address, which is compared as the v4 address.
+static bool
+dacp_peer_is_receiver(struct httpd_request *hreq)
+{
+  struct player_speaker_info spk;
+  const char *addr = hreq->peer_address;
+
+  if (!addr)
+    return false;
+
+  if (strncasecmp(addr, "::ffff:", 7) == 0)
+    addr += 7;
+
+  return player_speaker_get_byaddress(&spk, addr) == 0;
+}
+
 static void
 dacp_request(struct httpd_request *hreq)
 {
@@ -380,6 +399,13 @@ dacp_request(struct httpd_request *hreq)
   DPRINTF(E_INFO, L_DACP, "DACP request from %s: %s%s%s (Active-Remote %s)\n",
 	  (hreq->peer_address ? hreq->peer_address : "?"), hreq->path, query ? "?" : "", query ? query + 1 : "",
 	  remote ? remote : "(none)");
+
+  if (!dacp_peer_is_receiver(hreq))
+    {
+      DPRINTF(E_LOG, L_DACP, "DACP request from %s refused: not the address of a known receiver\n", hreq->peer_address ? hreq->peer_address : "?");
+      httpd_send_error(hreq, HTTP_FORBIDDEN, "Forbidden");
+      return;
+    }
 
   if (!hreq->handler)
     {
