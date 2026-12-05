@@ -81,9 +81,10 @@ owntone_SOURCES = main.c \
 	ptpd.c ptpd.h \
 	outputs/plist_wrap.h \
 	output_recovery.c output_recovery.h retry_jitter.h \
-	outputs/rtp_resend_gate.h
+	outputs/rtp_resend_gate.h \
+	settings_file.c settings_file.h
 
-TESTS = airplay_anchor_test airplay_limits_test output_failure_test output_phase_test output_recovery_test queue_age_test rtp_resend_gate_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test
+TESTS = airplay_anchor_test airplay_limits_test output_failure_test output_phase_test output_recovery_test queue_age_test rtp_resend_gate_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test settings_file_test
 # upnp_http_check is run by hand against tools/upnp_fake_renderer.py
 check_PROGRAMS = $(TESTS) upnp_http_check
 airplay_anchor_test_SOURCES = outputs/tests/airplay_anchor_test.c outputs/airplay_anchor.c outputs/airplay_anchor.h
@@ -105,6 +106,8 @@ upnp_parse_test_SOURCES = outputs/tests/upnp_parse_test.c upnp_parse.c upnp_pars
 upnp_sub_test_SOURCES = outputs/tests/upnp_sub_test.c upnp_sub.c upnp_sub.h
 worker_test_SOURCES = outputs/tests/worker_test.c worker.c worker.h evthr.c evthr.h
 worker_test_LDADD = $(OWNTONE_LIBS)
+settings_file_test_SOURCES = outputs/tests/settings_file_test.c settings_file.c settings_file.h
+settings_file_test_LDADD = $(OWNTONE_LIBS)
 upnp_http_check_SOURCES = outputs/tests/upnp_http_check.c upnp_http.c upnp_http.h upnp_parse.c upnp_parse.h upnp_sub.c upnp_sub.h
 upnp_http_check_LDADD = $(OWNTONE_LIBS)
 
