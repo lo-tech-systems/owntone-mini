@@ -80,9 +80,10 @@ owntone_SOURCES = main.c \
 	outputs_callbacks.h \
 	ptpd.c ptpd.h \
 	outputs/plist_wrap.h \
-	output_recovery.c output_recovery.h retry_jitter.h
+	output_recovery.c output_recovery.h retry_jitter.h \
+	outputs/rtp_resend_gate.h
 
-TESTS = airplay_anchor_test airplay_limits_test output_failure_test output_phase_test output_recovery_test queue_age_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test
+TESTS = airplay_anchor_test airplay_limits_test output_failure_test output_phase_test output_recovery_test queue_age_test rtp_resend_gate_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test
 # upnp_http_check is run by hand against tools/upnp_fake_renderer.py
 check_PROGRAMS = $(TESTS) upnp_http_check
 airplay_anchor_test_SOURCES = outputs/tests/airplay_anchor_test.c outputs/airplay_anchor.c outputs/airplay_anchor.h
@@ -96,7 +97,8 @@ tv_proxy_mode_test_SOURCES = outputs/tests/tv_proxy_mode_test.c outputs_group_fl
 output_failure_test_SOURCES = outputs/tests/output_failure_test.c output_failure.h
 output_phase_test_SOURCES = outputs/tests/output_phase_test.c output_phase.c output_phase.h output_failure.h
 output_recovery_test_SOURCES = outputs/tests/output_recovery_test.c output_recovery.c output_recovery.h output_phase.h retry_jitter.h
-queue_age_test_SOURCES = outputs/tests/queue_age_test.c outputs/queue_age.h
+rtp_resend_gate_test_SOURCES = outputs/tests/rtp_resend_gate_test.c outputs/rtp_resend_gate.h
+queue_age_test_SOURCES =outputs/tests/queue_age_test.c outputs/queue_age.h
 outputs_callbacks_test_SOURCES = outputs/tests/outputs_callbacks_test.c outputs_callbacks.h
 speakers_summary_test_SOURCES = outputs/tests/speakers_summary_test.c speakers_summary.h output_phase.h output_failure.h
 upnp_parse_test_SOURCES = outputs/tests/upnp_parse_test.c upnp_parse.c upnp_parse.h

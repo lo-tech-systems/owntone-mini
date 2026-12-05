@@ -68,6 +68,7 @@
 #include "airplay_anchor.h"
 #include "airplay_common.h"
 #include "airplay_limits.h"
+#include "rtp_resend_gate.h"
 #include "airplay_encoder.h"
 #include "airplay_crypto.h"
 #include "airplay_mrp.h"
@@ -742,6 +743,9 @@ struct airplay_session
   // "light control traffic" line has been logged for the open episode
   bool metadata_stale;
   bool metadata_light;
+
+  // The gate on a realtime session's retransmit requests, see rtp_resend_gate.h
+  struct rtp_resend_gate resend_gate;
 
   /* Pairing, see pair.h */
   enum pair_type pair_type;
@@ -2047,6 +2051,9 @@ session_free(struct airplay_session *session)
 }
 
 static void
+resend_summary_log(struct airplay_session *session, uint64_t now_ms);
+
+static void
 session_cleanup(struct airplay_session *session)
 {
   struct airplay_session *s;
@@ -2065,6 +2072,9 @@ session_cleanup(struct airplay_session *session)
     }
 
   outputs_device_session_remove(session->device_id, session);
+
+  if (session->resend_gate.requests)
+    resend_summary_log(session, monotonic_ms());
 
   session_free(session);
 }
@@ -3319,12 +3329,30 @@ control_packet_send(struct airplay_session *session, struct rtp_packet *pkt)
     DPRINTF(E_LOG, L_AIRPLAY, "Could not send playback sync to device '%s': %s\n", session->devname, strerror(errno));
 }
 
+// One line per RESEND_SUMMARY_MS of retransmit requests, and one for the rest
+// when the session ends, so a receiver that asks for a lot shows up at info
+// level without a line per request
+static void
+resend_summary_log(struct airplay_session *session, uint64_t now_ms)
+{
+  struct rtp_resend_gate *g = &session->resend_gate;
+  unsigned int secs = (unsigned int)((now_ms - g->summary_ms + 999) / 1000);
+
+  DPRINTF(E_INFO, L_AIRPLAY, "Retransmit requests from '%s' in the last %u s: %u requests for %u packets, %u resent, %u suppressed, %u no longer buffered\n",
+          session->devname, secs, g->requests, g->asked, g->resent, g->suppressed, g->out_of_range);
+
+  rtp_resend_gate_summary_reset(g, now_ms);
+}
+
 static void
 packets_resend(struct airplay_session *session, uint16_t seqnum, int len)
 {
   struct rtp_session *rtp_session;
   struct rtp_packet *pkt;
+  enum rtp_resend_verdict verdict;
+  uint64_t now_ms = monotonic_ms();
   uint16_t s;
+  int allowed;
   int i;
   bool pkt_missing = false;
 
@@ -3335,6 +3363,11 @@ packets_resend(struct airplay_session *session, uint16_t seqnum, int len)
 
   DPRINTF(E_DBG, L_AIRPLAY, "Got retransmit request from '%s': seqnum %" PRIu16 " (len %d), next RTP session seqnum %" PRIu16 " (len %zu)\n",
     session->devname, seqnum, len, rtp_session->seqnum, rtp_session->pktbuf_len);
+
+  verdict = rtp_resend_gate_check(&session->resend_gate, seqnum, len, now_ms, RESEND_PPS_MAX, &allowed);
+  if (verdict != RESEND_SEND)
+    DPRINTF(E_DBG, L_AIRPLAY, "Retransmit request from '%s' for seqnum %" PRIu16 " (len %d) ignored: %s\n",
+            session->devname, seqnum, len, verdict == RESEND_DUPLICATE ? "repeat within 100 ms" : "over 250 packets this second");
 
   // Seems iOS returns 80 d6 00 01 bd 0d 00 00 over control when the packet is
   // not in buffer. And also  resends over control, which my amp doesn't
@@ -3350,18 +3383,27 @@ packets_resend(struct airplay_session *session, uint16_t seqnum, int len)
   // 0x000070: 13 9a 5f c3 4e f4 9d d1 f5 cb...
 
   // Note that seqnum may wrap around, so we don't use it for counting
-  for (i = 0, s = seqnum; i < len; i++, s++)
+  for (i = 0, s = seqnum; i < allowed; i++, s++)
     {
       pkt = rtp_packet_get(rtp_session, s);
       if (pkt)
-	packet_send(session, pkt);
+	{
+	  if (packet_send(session, pkt) == 0)
+	    rtp_resend_gate_note_sent(&session->resend_gate);
+	}
       else
-	pkt_missing = true;
+	{
+	  pkt_missing = true;
+	  rtp_resend_gate_note_missing(&session->resend_gate);
+	}
     }
 
   if (pkt_missing)
     DPRINTF(E_WARN, L_AIRPLAY, "Device '%s' retransmit request for seqnum %" PRIu16 " (len %d) is outside buffer range (next seqnum %" PRIu16 ", len %zu)\n",
       session->devname, seqnum, len, rtp_session->seqnum, rtp_session->pktbuf_len);
+
+  if (rtp_resend_gate_summary_due(&session->resend_gate, now_ms))
+    resend_summary_log(session, now_ms);
 }
 
 static int

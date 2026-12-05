@@ -72,6 +72,7 @@
 #include "rtp_common.h"
 #include "transcode.h"
 #include "outputs.h"
+#include "rtp_resend_gate.h"
 #include "pair_ap/pair.h"
 
 #define ALAC_HEADER_LEN                      3
@@ -106,10 +107,6 @@
 // interval was determined via testing, see:
 // https://github.com/owntone/owntone-server/issues/734#issuecomment-622959334
 #define RAOP_KEEP_ALIVE_INTERVAL   25
-
-// A receiver's retransmit requests are summed and logged once per this many
-// milliseconds of requests, and once more when the session ends
-#define RAOP_RESEND_SUMMARY_MS 10000
 
 // This is an arbitrary value which just needs to be kept in sync with the config
 #define RAOP_CONFIG_MAX_VOLUME     11
@@ -206,19 +203,10 @@ struct raop_master_session
   struct raop_master_session *next;
 };
 
-// Retransmit requests from a receiver since the last summary line. Counting
-// only: nothing here decides whether a request is answered
-struct raop_resend_stats
-{
-  unsigned int requests;  // Requests received
-  unsigned int packets;   // Packets they asked for
-  unsigned int sent;      // Packets resent
-  unsigned int missing;   // Asked for but no longer in the retransmit buffer
-  uint64_t window_ms;     // When the current summary window began, 0 before the first request
-};
+struct raop_session;
 
 static void
-resend_summary_log(const char *devname, struct raop_resend_stats *st, uint64_t now_ms);
+resend_summary_log(struct raop_session *rs, uint64_t now_ms);
 
 struct raop_session
 {
@@ -292,7 +280,8 @@ struct raop_session
   unsigned int send_dropped;
   uint64_t send_drop_log_ms;
 
-  struct raop_resend_stats resend;
+  // The gate on its retransmit requests and their counts, see rtp_resend_gate.h
+  struct rtp_resend_gate resend_gate;
 
   struct raop_service *timing_svc;
   struct raop_service *control_svc;
@@ -2111,8 +2100,8 @@ session_cleanup(struct raop_session *rs)
 
   outputs_device_session_remove(rs->device_id, rs);
 
-  if (rs->resend.requests)
-    resend_summary_log(rs->devname, &rs->resend, outputs_monotonic_ms());
+  if (rs->resend_gate.requests)
+    resend_summary_log(rs, outputs_monotonic_ms());
 
   session_free(rs);
 }
@@ -3131,19 +3120,19 @@ control_packet_send(struct raop_session *rs, struct rtp_packet *pkt)
   if (ret < 0)
     DPRINTF(E_LOG, L_RAOP, "Could not send playback sync to device '%s': %s\n", rs->devname, strerror(errno));
 }
-// One line per RAOP_RESEND_SUMMARY_MS of retransmit requests, and one for the
-// rest when the session ends, so a receiver that asks for a lot shows up at
-// info level without a line per request
+// One line per RESEND_SUMMARY_MS of retransmit requests, and one for the rest
+// when the session ends, so a receiver that asks for a lot shows up at info
+// level without a line per request
 static void
-resend_summary_log(const char *devname, struct raop_resend_stats *st, uint64_t now_ms)
+resend_summary_log(struct raop_session *rs, uint64_t now_ms)
 {
-  unsigned int secs = (unsigned int)((now_ms - st->window_ms + 999) / 1000);
+  struct rtp_resend_gate *g = &rs->resend_gate;
+  unsigned int secs = (unsigned int)((now_ms - g->summary_ms + 999) / 1000);
 
-  DPRINTF(E_INFO, L_RAOP, "Retransmit requests from '%s' in the last %u s: %u requests for %u packets, %u resent, %u no longer buffered\n",
-          devname, secs, st->requests, st->packets, st->sent, st->missing);
+  DPRINTF(E_INFO, L_RAOP, "Retransmit requests from '%s' in the last %u s: %u requests for %u packets, %u resent, %u suppressed, %u no longer buffered\n",
+          rs->devname, secs, g->requests, g->asked, g->resent, g->suppressed, g->out_of_range);
 
-  st->requests = st->packets = st->sent = st->missing = 0;
-  st->window_ms = now_ms;
+  rtp_resend_gate_summary_reset(g, now_ms);
 }
 
 static void
@@ -3151,34 +3140,36 @@ packets_resend(struct raop_session *rs, uint16_t seqnum, int len)
 {
   struct rtp_session *rtp_session;
   struct rtp_packet *pkt;
+  enum rtp_resend_verdict verdict;
   uint64_t now_ms = outputs_monotonic_ms();
   uint16_t s;
+  int allowed;
   int i;
   bool pkt_missing = false;
 
   rtp_session = rs->master_session->rtp_session;
 
-  if (rs->resend.window_ms == 0)
-    rs->resend.window_ms = now_ms;
-  rs->resend.requests++;
-  rs->resend.packets += (unsigned int)len;
-
   DPRINTF(E_DBG, L_RAOP, "Got retransmit request from '%s': seqnum %" PRIu16 " (len %d), next RTP session seqnum %" PRIu16 " (len %zu)\n",
     rs->devname, seqnum, len, rtp_session->seqnum, rtp_session->pktbuf_len);
 
+  verdict = rtp_resend_gate_check(&rs->resend_gate, seqnum, len, now_ms, RESEND_PPS_MAX, &allowed);
+  if (verdict != RESEND_SEND)
+    DPRINTF(E_DBG, L_RAOP, "Retransmit request from '%s' for seqnum %" PRIu16 " (len %d) ignored: %s\n",
+            rs->devname, seqnum, len, verdict == RESEND_DUPLICATE ? "repeat within 100 ms" : "over 250 packets this second");
+
   // Note that seqnum may wrap around, so we don't use it for counting
-  for (i = 0, s = seqnum; i < len; i++, s++)
+  for (i = 0, s = seqnum; i < allowed; i++, s++)
     {
       pkt = rtp_packet_get(rtp_session, s);
       if (pkt)
 	{
 	  if (packet_send(rs, pkt) == 0)
-	    rs->resend.sent++;
+	    rtp_resend_gate_note_sent(&rs->resend_gate);
 	}
       else
 	{
 	  pkt_missing = true;
-	  rs->resend.missing++;
+	  rtp_resend_gate_note_missing(&rs->resend_gate);
 	}
     }
 
@@ -3186,8 +3177,8 @@ packets_resend(struct raop_session *rs, uint16_t seqnum, int len)
     DPRINTF(E_WARN, L_RAOP, "Device '%s' retransmit request for seqnum %" PRIu16 " (len %d) is outside buffer range (next seqnum %" PRIu16 ", len %zu)\n",
       rs->devname, seqnum, len, rtp_session->seqnum, rtp_session->pktbuf_len);
 
-  if (now_ms - rs->resend.window_ms >= RAOP_RESEND_SUMMARY_MS)
-    resend_summary_log(rs->devname, &rs->resend, now_ms);
+  if (rtp_resend_gate_summary_due(&rs->resend_gate, now_ms))
+    resend_summary_log(rs, now_ms);
 }
 
 static int
