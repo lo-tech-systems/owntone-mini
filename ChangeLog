@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- new: the debug line for an AirPlay 2 buffered stream, and the line logged
+  when a receiver stops draining its audio connection, say how long the
+  oldest queued audio has waited and what the kernel reports for the
+  connection (unsent bytes, unacknowledged segments, round-trip time,
+  retransmissions)
+- new: the line naming a PTP peer that probes our clock but keeps announcing
+  a grandmaster of its own is logged at info level, with the number of delay
+  requests received from it and the Sync and Announce messages sent to it
+- new: an AirPlay 1 receiver's retransmit requests are summarised at info
+  level every 10 seconds and when its session ends
+
 ## Version 1.6.1 - 2026-11-22
 
 - fix: owntone-mini no longer stops when a speaker is started while the
