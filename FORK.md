@@ -141,6 +141,7 @@ Measured by the test bed's metrics image (tests/bed/metrics.sh) at the end of ea
 |---|---|---|---|---|---|
 | 1.6.1 with the test bed | 5167 / 3245 / 2438 / 3570 | 200 / 108 / 144 / 211 | 5 / 40 | 12 | 608968 |
 | Diagnostics | 5171 / 3268 / 2438 / 3570 | 200 / 109 / 144 / 211 | 5 / 39 | 13 | 609384 |
+| Issue 41 relief | 5247 / 3270 / 2438 / 3636 | 204 / 109 / 144 / 214 | 5 / 40 | 16 | 615536 |
 
 ## Upstream
 
