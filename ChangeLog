@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- changed: owntone-mini keeps only the libraries its audio path uses locked in
+  memory, not every library the system FFmpeg pulls in: about 22 MiB less
+  locked on a Pi Zero 2 W
 - new: the debug line for an AirPlay 2 buffered stream, and the line logged
   when a receiver stops draining its audio connection, say how long the
   oldest queued audio has waited and what the kernel reports for the
