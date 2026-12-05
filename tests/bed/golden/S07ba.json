@@ -4,10 +4,10 @@
  "devices": {
   "Bed AP2 F": {
    "events": [
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "failed/lost member=failed/lost selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "failed/lost member=failed/lost selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none"
    ],
    "log": [
     "device_start: Sending GET /info",
@@ -42,7 +42,7 @@
   {
    "label": "after flush",
    "rows": {
-    "Bed AP2 F": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=lost session.held=False session.holdable=False"
+    "Bed AP2 F": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=lost session.held=False session.holdable=False session.retry.state=none session.retry.attempt=0"
    }
   }
  ],

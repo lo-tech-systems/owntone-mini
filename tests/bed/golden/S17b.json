@@ -4,14 +4,14 @@
  "devices": {
   "Bed AP2 B": {
    "events": [
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "connecting/none member=failed/lost selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=failed/lost selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=waiting",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=waiting",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=exhausted"
    ],
    "log": [
     "device_start: Sending GET /info",
@@ -41,7 +41,8 @@
     "retrying (2/2)",
     "device_start: Sending GET /info",
     "no response to GET /info",
-    "phase connecting -> failed (op start)"
+    "phase connecting -> failed (op start)",
+    "retries spent"
    ],
    "proxy": []
   }
@@ -53,13 +54,13 @@
   {
    "label": "killed",
    "rows": {
-    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False"
+    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False session.retry.state=exhausted session.retry.attempt=2"
    }
   },
   {
    "label": "back",
    "rows": {
-    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False"
+    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False session.retry.state=exhausted session.retry.attempt=2"
    }
   }
  ],

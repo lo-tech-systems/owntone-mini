@@ -7,6 +7,7 @@ receiver is listed and its capability probe is over (the runner's bring-up
 and reset make sure of that).
 """
 import re
+import time
 
 from steps import Mark, scenario
 
@@ -15,6 +16,7 @@ AP2B = "Bed AP2 B"
 AP1 = "Bed AP1"
 AP1PW = "Bed AP1 PW"
 F = {"a": "Bed AP2 F", "b": "Bed AP1 F"}
+G = "Bed AP2 G"
 # The first request of a start on each backend, the one the proxy faults
 FIRST = {"a": "GET /info", "b": "OPTIONS"}
 # The same request as the method proxy names it: method, then URI text
@@ -556,4 +558,91 @@ def s18(ctx):
     ctx.sleep(2)
     ctx.stop(AP2)
     ctx.stop(AP2B)
+    ctx.end()
+
+
+# --- the retry back-off of speakers failing together ----------------------------------
+
+@scenario("S21a", [F["a"], G], timing=[
+    Mark("blackout to lost F", ("mark", "blackout F"), ("member", F["a"], "failed", "lost"), 3.0, 8.0),
+    Mark("blackout to lost G", ("mark", "blackout G"), ("member", G, "failed", "lost"), 3.0, 8.0),
+    Mark("lost F to retry 1", ("member", F["a"], "failed", "lost"), ("log", start_request(F["a"], "GET /info")), 1.7, 2.5),
+    Mark("lost G to retry 1", ("member", G, "failed", "lost"), ("log", start_request(G, "GET /info")), 1.7, 3.1),
+    Mark("lost F to retry 2", ("member", F["a"], "failed", "lost"), ("log", start_request(F["a"], "GET /info"), 2), 6.3, 9.0),
+    Mark("lost G to retry 2", ("member", G, "failed", "lost"), ("log", start_request(G, "GET /info"), 2), 6.3, 9.8),
+    Mark("clear to streaming F", ("mark", "clear both"), ("event", F["a"], "streaming"), 0.5, 45.0),
+    Mark("clear to streaming G", ("mark", "clear both"), ("event", G, "streaming"), 0.5, 45.0),
+])
+def s21a(ctx):
+    """Two buffered receivers blacked out a second apart: both sessions hit
+    the backlog cap within seconds of each other and are lost together, so
+    their retries share one growing gap. The first to fail keeps the single
+    path for that failure, the second is the cohort; from the second failure
+    both are. The blackout is lifted at 20 s, before the third retry, which
+    succeeds. Stop by deselect."""
+    ctx.play()
+    ctx.start(F["a"])
+    ctx.start(G)
+    ctx.sleep(3)
+    rss0 = ctx.bed.rss_kib()
+    ctx.mark("blackout F")
+    ctx.fault(F["a"], "blackout", "keep-mdns")
+    ctx.sleep(1.0)
+    ctx.mark("blackout G")
+    ctx.fault(G, "blackout", "keep-mdns")
+    t0 = time.monotonic()
+    ctx.event(F["a"], None, timeout=15, member_state="failed", member_reason="lost")
+    ctx.event(G, None, timeout=15, member_state="failed", member_reason="lost")
+    ctx.mark("both lost")
+    ctx.log(r"^Retrying the .+ device %s in \d+ ms \(2/6, cohort level" % q(F["a"]), timeout=20)
+    ctx.log(r"^Retrying the .+ device %s in \d+ ms \(2/6, cohort level" % q(G), timeout=20)
+    ctx.snapshot("waiting")
+    ctx.sleep(max(0.0, 20.0 - (time.monotonic() - t0)))
+    ctx.mark("clear both")
+    ctx.fault(F["a"], "clear")
+    ctx.fault(G, "clear")
+    ctx.event(F["a"], "streaming", timeout=60)
+    ctx.event(G, "streaming", timeout=60)
+    ctx.mark("both back")
+    ctx.sleep(3)
+    ctx.snapshot("recovered")
+    ctx.expect(abs(ctx.bed.rss_kib() - rss0) <= 2048, "rss within 2 MiB of the start")
+    ctx.stop(F["a"])
+    ctx.stop(G)
+    ctx.end()
+
+
+@scenario("S21b", [F["a"], G], timing=[
+    Mark("lost F to retries spent", ("member", F["a"], "failed", "lost"), ("log", r"^Retries spent for %s" % q(F["a"])), 100.0, 200.0),
+    Mark("lost G to retries spent", ("member", G, "failed", "lost"), ("log", r"^Retries spent for %s" % q(G)), 100.0, 200.0),
+])
+def s21b(ctx):
+    """The cohort's retries spent: the blackout stays until both receivers
+    have made six retries (gaps growing from 2 to 30 s, with their jitter), each
+    failing on the 2 s connect limit. Both read exhausted and, as failed
+    starts, are deselected. Cleared and started again, each gets a fresh
+    budget. Stop by deselect."""
+    ctx.play()
+    ctx.start(F["a"])
+    ctx.start(G)
+    ctx.sleep(3)
+    ctx.mark("blackout F")
+    ctx.fault(F["a"], "blackout", "keep-mdns")
+    ctx.sleep(1.0)
+    ctx.mark("blackout G")
+    ctx.fault(G, "blackout", "keep-mdns")
+    ctx.event(F["a"], None, timeout=15, member_state="failed", member_reason="lost")
+    ctx.event(G, None, timeout=15, member_state="failed", member_reason="lost")
+    ctx.event(F["a"], "failed", timeout=250, retry_state="exhausted")
+    ctx.event(G, "failed", timeout=250, retry_state="exhausted")
+    ctx.quiet(F["a"], 2.0)
+    ctx.snapshot("exhausted")
+    ctx.fault(F["a"], "clear")
+    ctx.fault(G, "clear")
+    ctx.sleep(2)
+    ctx.start(F["a"])
+    ctx.start(G)
+    ctx.snapshot("back")
+    ctx.stop(F["a"])
+    ctx.stop(G)
     ctx.end()

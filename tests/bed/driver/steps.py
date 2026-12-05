@@ -52,6 +52,8 @@ class Mark:
       ("mark", name)                    a host mark
       ("log", regex)                    an owntone log message (after the label)
       ("event", device, state[, reason]) an output_state event
+      ("member", device, state[, reason]) the same by the failing member's own
+                                        member_state and member_reason
     with an optional trailing int n: the nth match (1-based) instead of the
     first. start is searched from the scenario's beginning, end from start.
     """

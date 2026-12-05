@@ -4,17 +4,17 @@
  "devices": {
   "Bed AP2 A": {
    "events": [
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none"
    ],
    "log": [
     "device_start: Sending GET /info",
@@ -61,13 +61,13 @@
   {
    "label": "held",
    "rows": {
-    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True"
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True session.retry.state=none session.retry.attempt=0"
    }
   },
   {
    "label": "held again",
    "rows": {
-    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True"
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True session.retry.state=none session.retry.attempt=0"
    }
   }
  ],

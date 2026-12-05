@@ -17,9 +17,9 @@ from bed import BY_ADDRESS
 from steps import is_output_event, event_device, log_message
 
 EVENT_FIELDS = ("state", "reason", "member_state", "member_reason", "selected", "held",
-                "holdable", "muted", "volume", "pin_pending", "members_missing")
+                "holdable", "muted", "volume", "pin_pending", "members_missing", "retry_state")
 ROW_FIELDS = ("type", "mode", "selected", "volume", "muted", "members_missing")
-SESSION_FIELDS = ("state", "failure", "held", "holdable")
+SESSION_FIELDS = ("state", "failure", "held", "holdable", "retry.state", "retry.attempt")
 
 
 class Whitelist:
@@ -65,13 +65,20 @@ def event_text(msg):
     m = {k: msg.get(k) for k in EVENT_FIELDS}
     return ("%(state)s/%(reason)s member=%(member_state)s/%(member_reason)s selected=%(selected)s "
             "held=%(held)s holdable=%(holdable)s muted=%(muted)s volume=%(volume)s "
-            "pin=%(pin_pending)s missing=%(members_missing)s" % m)
+            "pin=%(pin_pending)s missing=%(members_missing)s retry=%(retry_state)s" % m)
+
+
+def _get(d, key):
+    """d[key] where key may be dotted (a member of a member); None if absent."""
+    for part in key.split("."):
+        d = d.get(part) if isinstance(d, dict) else None
+    return d
 
 
 def row_text(row):
     session = row.get("session") or {}
     parts = ["%s=%s" % (k, row.get(k)) for k in ROW_FIELDS]
-    parts += ["session.%s=%s" % (k, session.get(k)) for k in SESSION_FIELDS]
+    parts += ["session.%s=%s" % (k, _get(session, k)) for k in SESSION_FIELDS]
     return " ".join(parts)
 
 
@@ -178,6 +185,13 @@ def _selector_match(selector, record):
         if msg.get("state") != selector[2]:
             return False
         return len(selector) < 4 or not isinstance(selector[3], str) or msg.get("reason") == selector[3]
+    if kind == "member":
+        if not is_output_event(record) or event_device(record) != selector[1]:
+            return False
+        msg = record["msg"]
+        if msg.get("member_state") != selector[2]:
+            return False
+        return len(selector) < 4 or not isinstance(selector[3], str) or msg.get("member_reason") == selector[3]
     raise ValueError("unknown selector %r" % (selector,))
 
 

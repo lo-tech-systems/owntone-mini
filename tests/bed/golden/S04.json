@@ -4,17 +4,17 @@
  "devices": {
   "Bed AP1 PW": {
    "events": [
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0",
-    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0",
-    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
-    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0 retry=none",
+    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0 retry=none",
+    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0 retry=none",
+    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none",
+    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0 retry=none"
    ],
    "log": [
     "device_start: Sending OPTIONS",
