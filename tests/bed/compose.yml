@@ -1,15 +1,32 @@
 # The owntone-mini test bed: owntone-mini and software AirPlay receivers on an
 # isolated bridge network, so nothing here is seen on the LAN and no house
-# speaker is touched. Each container has its own IP, mDNS responder and PTP
+# speaker is touched. Each receiver has its own IP, mDNS responder and PTP
 # ports. Start from this directory with:
 #   docker compose -p owntone-bed up -d --build
 #
-# Receivers (shairport-sync, official images, audio discarded):
+# Receivers (shairport-sync, official images pinned by digest, audio
+# discarded):
 #   bed-ap2-a, bed-ap2-b  AirPlay 2 (nqptp inside the image)
 #   bed-ap1               AirPlay 1 only ("classic" image)
 #   bed-ap1-pw            AirPlay 1 with a password
-# A receiver can be put behind the fault proxy by pointing a scenario at the
-# proxy's address instead (see faultproxy.py).
+#   bed-ap2-f, bed-ap1-f  faultable AirPlay 2 and AirPlay 1 receivers
+#
+# A faultable receiver is three containers: a holder that owns the address
+# and the network namespace, the receiver itself, and a fault sidecar in the
+# same namespace that runs iptables and the method proxy (fault/fault.sh,
+# driven with docker exec). The receiver keeps its own address, so every
+# connection owntone-mini makes to it (RTSP, audio, control, events, PTP)
+# meets the same fault, and the receiver can be stopped and started without
+# losing its address. Fixed MAC addresses keep the receivers' device ids the
+# same from run to run.
+#
+# The classic receivers run with a 4 s idle timeout (-t 4, default 60), so a
+# session whose audio stops is ended soon. shairport-sync's classic receiver
+# can also keep its play lock after a session's TEARDOWN when owntone-mini's
+# mDNS connection test reaches it just after the stop, and then refuses every
+# new session ("session interruption not allowed"); the driver checks for
+# that before each scenario and restarts such a receiver (bed.py). A session
+# dropped by a fault is closed at the receiver's end with fault.sh poke.
 
 name: owntone-bed
 
@@ -23,6 +40,22 @@ networks:
 volumes:
   owntone-log:
 
+x-ap2: &ap2
+  image: mikebrady/shairport-sync@sha256:8ae074fc6ca71dc9e52789afc21e59319d878efe5b06d2ac4e9a08db78ad329c
+  stop_grace_period: 5s
+
+x-ap1: &ap1
+  image: mikebrady/shairport-sync@sha256:364779d502857a88fc7a88068f6f1b85b4bfa1e04ffca34787f6621c7bb35554
+  stop_grace_period: 5s
+
+x-fault: &fault
+  build:
+    context: ../..
+    dockerfile: tests/bed/Dockerfile.fault
+  image: owntone-bed-fault:local
+  init: true
+  stop_grace_period: 2s
+
 services:
   owntone:
     build:
@@ -35,39 +68,95 @@ services:
     networks:
       bed:
         ipv4_address: 172.30.0.10
+        mac_address: "02:42:ac:1e:00:0a"
     volumes:
       - owntone-log:/var/log/owntone
       - ./driver:/bed:ro
     cap_add: [SYS_NICE, IPC_LOCK]
+    # A shutdown with sessions up can take the outputs' stop limit plus the
+    # TEARDOWN waits; a coverage build loses its counters to a SIGKILL
+    stop_grace_period: 30s
 
   ap2-a:
-    image: mikebrady/shairport-sync:latest
+    <<: *ap2
     container_name: bed-ap2-a
     command: ["-a", "Bed AP2 A", "-o", "dummy", "-v"]
     networks:
       bed:
         ipv4_address: 172.30.0.21
+        mac_address: "02:42:ac:1e:00:15"
 
   ap2-b:
-    image: mikebrady/shairport-sync:latest
+    <<: *ap2
     container_name: bed-ap2-b
     command: ["-a", "Bed AP2 B", "-o", "dummy", "-v"]
     networks:
       bed:
         ipv4_address: 172.30.0.22
+        mac_address: "02:42:ac:1e:00:16"
 
   ap1:
-    image: mikebrady/shairport-sync:classic
+    <<: *ap1
     container_name: bed-ap1
-    command: ["-a", "Bed AP1", "-o", "dummy", "-v"]
+    command: ["-a", "Bed AP1", "-o", "dummy", "-v", "-t", "4"]
     networks:
       bed:
         ipv4_address: 172.30.0.31
+        mac_address: "02:42:ac:1e:00:1f"
 
   ap1-pw:
-    image: mikebrady/shairport-sync:classic
+    <<: *ap1
     container_name: bed-ap1-pw
-    command: ["-a", "Bed AP1 PW", "-o", "dummy", "-v", "--password=bedpass"]
+    command: ["-a", "Bed AP1 PW", "-o", "dummy", "-v", "-t", "4", "--password=bedpass"]
     networks:
       bed:
         ipv4_address: 172.30.0.32
+        mac_address: "02:42:ac:1e:00:20"
+
+  ap2-f-net:
+    <<: *fault
+    container_name: bed-ap2-f-net
+    networks:
+      bed:
+        ipv4_address: 172.30.0.23
+        mac_address: "02:42:ac:1e:00:17"
+
+  ap2-f:
+    <<: *ap2
+    container_name: bed-ap2-f
+    command: ["-a", "Bed AP2 F", "-o", "dummy", "-v"]
+    network_mode: "service:ap2-f-net"
+    depends_on: [ap2-f-net]
+
+  ap2-f-fault:
+    <<: *fault
+    container_name: bed-ap2-f-fault
+    network_mode: "service:ap2-f-net"
+    depends_on: [ap2-f-net]
+    cap_add: [NET_ADMIN]
+    environment:
+      RTSP_PORT: "7000"
+
+  ap1-f-net:
+    <<: *fault
+    container_name: bed-ap1-f-net
+    networks:
+      bed:
+        ipv4_address: 172.30.0.33
+        mac_address: "02:42:ac:1e:00:21"
+
+  ap1-f:
+    <<: *ap1
+    container_name: bed-ap1-f
+    command: ["-a", "Bed AP1 F", "-o", "dummy", "-v", "-t", "4"]
+    network_mode: "service:ap1-f-net"
+    depends_on: [ap1-f-net]
+
+  ap1-f-fault:
+    <<: *fault
+    container_name: bed-ap1-f-fault
+    network_mode: "service:ap1-f-net"
+    depends_on: [ap1-f-net]
+    cap_add: [NET_ADMIN]
+    environment:
+      RTSP_PORT: "5000"

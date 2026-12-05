@@ -12,5 +12,6 @@
   "event_socket_allowed_users": ["root", "owntone"],
   "trusted_networks": ["any"],
   "upnp_volume_follow": false,
+  "device_removal_grace_period": 10,
   "airplay_devices": {}
 }

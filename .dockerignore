@@ -1,0 +1,9 @@
+# The test bed's images need the source and a few bed files; the driver,
+# results and scripts stay out so changing them does not rebuild owntone-mini.
+.git
+tests/bed/driver
+tests/bed/results
+tests/bed/golden
+tests/bed/compose.yml
+tests/bed/*.sh
+!tests/bed/owntone-start.sh
