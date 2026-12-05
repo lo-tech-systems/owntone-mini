@@ -129,6 +129,15 @@ for owntone-mini:
 
 ---
 
+## Code metrics by stage
+
+Measured by the test bed's metrics image (tests/bed/metrics.sh) at the end of each work package; NLOC and functions are lizard's, duplication is PMD CPD over raop.c and airplay.c, text is the stripped -Ofast binary.
+
+| Stage | NLOC airplay.c / raop.c / outputs.c / player.c | Functions airplay.c / raop.c / outputs.c / player.c | CPD raop+airplay blocks strict / ignoring identifiers | Unit tests | Stripped text (bytes) |
+|---|---|---|---|---|---|
+| 1.6.1 with the test bed | 5167 / 3245 / 2438 / 3570 | 200 / 108 / 144 / 211 | 5 / 40 | 12 | 608968 |
+| Diagnostics | 5171 / 3268 / 2438 / 3570 | 200 / 109 / 144 / 211 | 5 / 39 | 13 | 609384 |
+
 ## Upstream
 
 https://github.com/owntone/owntone-server
