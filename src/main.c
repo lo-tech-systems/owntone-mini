@@ -45,6 +45,10 @@
 #include <grp.h>
 #include <stdint.h>
 #include <inttypes.h>
+#if defined(MCL_ONFAULT) && defined(HAVE_DL_ITERATE_PHDR)
+# include <link.h>
+# include <sys/auxv.h>
+#endif
 
 #ifdef HAVE_SIGNALFD
 # include <sys/signalfd.h>
@@ -216,16 +220,133 @@ daemonize(bool background, char *pidfile)
   return 0;
 }
 
+#if defined(MCL_ONFAULT) && defined(HAVE_DL_ITERATE_PHDR)
+// The libraries the player and input threads run per frame or per packet --
+// the encoder's filter graph (libavfilter, with libswresample and libsoxr
+// for its format and rate conversion, and soxr's OpenMP runtime), the
+// encoders (libavcodec), the muxer into libevent (libavformat), the packet
+// cipher (libgcrypt, libgpg-error), libplist and libsodium on the session
+// paths, the C and maths libraries and the dynamic loader (which resolves
+// lazy bindings on first call) -- matched by file name prefix. The program
+// itself and the vDSO are kept too. Every other library loaded at start,
+// most of them pulled in only because the system's FFmpeg build depends on
+// them (video codecs, graphics, speech), is released back to normal reclaim.
+static const char *mlock_keep_prefixes[] =
+{
+  "libavcodec.", "libavformat.", "libavutil.", "libavfilter.",
+  "libswresample.", "libsoxr.", "libgomp.",
+  "libgcrypt.", "libgpg-error.", "libsodium.", "libplist",
+  "libevent", "libm.", "libc.", "ld-",
+};
+
+struct mlock_sweep
+{
+  const void *program_phdr;
+  long page;
+  int objects;
+  int kept;
+  int released;
+  int unlock_errno;
+  bool seen[ARRAY_SIZE(mlock_keep_prefixes)];
+};
+
+static bool
+mlock_keep(const struct dl_phdr_info *info, struct mlock_sweep *s)
+{
+  const char *base;
+  unsigned int i;
+
+  // The program itself (whatever its name), and the vDSO, which has a bare
+  // soname where everything from disk has a path
+  if (info->dlpi_phdr == s->program_phdr || !strchr(info->dlpi_name, '/'))
+    return true;
+
+  base = strrchr(info->dlpi_name, '/') + 1;
+  for (i = 0; i < ARRAY_SIZE(mlock_keep_prefixes); i++)
+    if (strncmp(base, mlock_keep_prefixes[i], strlen(mlock_keep_prefixes[i])) == 0)
+      {
+	s->seen[i] = true;
+	return true;
+      }
+  return false;
+}
+
+// Runs with the loader's lock held: munlock() and counters only, nothing
+// that could load a library (no logging from here).
+static int
+mlock_sweep_cb(struct dl_phdr_info *info, size_t size, void *arg)
+{
+  struct mlock_sweep *s = arg;
+  uintptr_t start;
+  uintptr_t end;
+  int i;
+
+  s->objects++;
+  if (mlock_keep(info, s))
+    {
+      s->kept++;
+      return 0;
+    }
+
+  for (i = 0; i < info->dlpi_phnum; i++)
+    {
+      if (info->dlpi_phdr[i].p_type != PT_LOAD || info->dlpi_phdr[i].p_memsz == 0)
+	continue;
+      start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+      end = start + info->dlpi_phdr[i].p_memsz;
+      start &= ~(uintptr_t)(s->page - 1);
+      end = (end + s->page - 1) & ~(uintptr_t)(s->page - 1);
+      if (munlock((void *)start, end - start) < 0)
+	s->unlock_errno = errno;
+    }
+  s->released++;
+  return 0;
+}
+
+// Releases the libraries the audio threads do not use (see
+// mlock_keep_prefixes) and logs what stayed locked, naming any prefix that
+// matched nothing (libsoxr and libgomp may legitimately be absent; anything
+// else missing suggests a renamed library after a distribution upgrade).
+static void
+unlock_unused_libraries(void)
+{
+  struct mlock_sweep s = { 0 };
+  char missing[256] = "";
+  unsigned int i;
+
+  s.program_phdr = (const void *)getauxval(AT_PHDR);
+  s.page = sysconf(_SC_PAGESIZE);
+  if (s.page <= 0)
+    return;
+
+  dl_iterate_phdr(mlock_sweep_cb, &s);
+
+  for (i = 0; i < ARRAY_SIZE(mlock_keep_prefixes); i++)
+    if (!s.seen[i] && strlen(missing) + strlen(mlock_keep_prefixes[i]) + 2 < sizeof(missing))
+      {
+	strcat(missing, " ");
+	strcat(missing, mlock_keep_prefixes[i]);
+      }
+
+  DPRINTF(E_LOG, L_MAIN, "Kept %d of %d loaded objects locked for the audio threads, released %d%s%s%s\n",
+	  s.kept, s.objects, s.released,
+	  missing[0] ? " (not loaded:" : "", missing, missing[0] ? ")" : "");
+  if (s.unlock_errno)
+    DPRINTF(E_WARN, L_MAIN, "Some library ranges could not be unlocked: %s\n", strerror(s.unlock_errno));
+}
+#endif
+
 // Pin the process's pages in RAM so the real-time audio threads don't stall
 // on page faults if the system comes under memory pressure and starts
 // reclaiming file-backed/swapped pages. Locking the current mappings (code,
 // libraries, the initial heap) as they are touched keeps those threads off
 // disk; future mappings are deliberately NOT locked (no MCL_FUTURE), so
 // per-session heap growth stays reclaimable and the process footprint does
-// not ratchet up with the high-water mark of transient allocations. Must be
-// called after daemonize() -- locks are not inherited across its fork() --
-// and needs the unit's LimitMEMLOCK raised, since the daemon drops root
-// privileges shortly after this runs.
+// not ratchet up with the high-water mark of transient allocations. The
+// libraries the audio threads never call are then released again (see
+// unlock_unused_libraries()). Must be called after daemonize() -- locks are
+// not inherited across its fork() -- and needs the unit's LimitMEMLOCK
+// raised, since the daemon drops root privileges shortly after this runs.
 static void
 lock_process_memory(void)
 {
@@ -234,9 +355,14 @@ lock_process_memory(void)
 
   ret = mlockall(MCL_CURRENT | MCL_ONFAULT);
   if (ret < 0)
-    DPRINTF(E_WARN, L_MAIN, "Could not lock process memory: %s\n", strerror(errno));
-  else
-    DPRINTF(E_LOG, L_MAIN, "Locked process memory (current mappings, pinned once touched)\n");
+    {
+      DPRINTF(E_WARN, L_MAIN, "Could not lock process memory: %s\n", strerror(errno));
+      return;
+    }
+  DPRINTF(E_LOG, L_MAIN, "Locked process memory (current mappings, pinned once touched)\n");
+# ifdef HAVE_DL_ITERATE_PHDR
+  unlock_unused_libraries();
+# endif
 #else
   DPRINTF(E_WARN, L_MAIN, "mlockall(MCL_ONFAULT) not available on this platform; process memory will not be locked\n");
 #endif

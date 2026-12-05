@@ -164,6 +164,10 @@ OWNTONE_FUNC_REQUIRE([OWNTONE], [GNUPG Error Values], [GPG_ERROR_MT], [gpg-error
 
 AC_CHECK_HEADER([sys/eventfd.h], [AC_CHECK_FUNCS([eventfd])])
 
+dnl Used to release the libraries the audio threads never call after
+dnl locking process memory (src/main.c)
+AC_CHECK_HEADER([link.h], [AC_CHECK_FUNCS([dl_iterate_phdr])])
+
 AC_CHECK_HEADER([sys/timerfd.h], [AC_CHECK_FUNC([timerfd_create],
 	[AC_DEFINE([HAVE_TIMERFD], 1, [Define to 1 if you have timerfd])])])
 
