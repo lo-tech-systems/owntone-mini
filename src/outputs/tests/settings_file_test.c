@@ -135,6 +135,14 @@ main(void)
   check("backup mode is 0640", mode_of(bak) == 0640);
   check("no tmp after the second write", !exists(tmp));
 
+  // A main file that does not parse does not replace the good backup
+  check("truncate before a write", truncate(path, 0) == 0);
+  ret = settings_file_write(path, "{\"a\":3}", 7, &bak_errno);
+  check("write over a truncated file", ret == 0 && a_of(path) == 3);
+  check("good backup kept", a_of(bak) == 1);
+  settings_file_write(path, "{\"a\":2}", 7, NULL);
+  check("backup follows again", a_of(bak) == 3);
+
   // 3. A truncated main file falls back to the backup
   check("truncate", truncate(path, 0) == 0);
   errno = 0;

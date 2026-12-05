@@ -13,4 +13,4 @@ avahi-daemon --daemonize --no-chroot
 FIFO=/run/autostream-pipes/autostream.fifo
 [ -p "$FIFO" ] || mkfifo -m 0666 "$FIFO"
 
-exec /usr/sbin/owntone -f -c /etc/owntone-settings.json
+exec /usr/sbin/owntone -f

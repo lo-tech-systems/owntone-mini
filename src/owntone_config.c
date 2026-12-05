@@ -23,7 +23,8 @@
  *
  * The JSON file is the single source of truth for both startup settings and
  * runtime-settable parameters.  API-settable keys are written back to the file
- * atomically (write to .tmp, then rename) on every PUT.
+ * by a worker thread on every PUT: tmp file, fsync, the previous file kept as
+ * .bak, rename, directory fsync.
  *
  * Per-device AirPlay config lives under the "airplay_devices" object, keyed by
  * the mDNS-announced device name:
@@ -59,6 +60,7 @@
 #include "logger.h"
 #include "misc.h"
 #include "owntone_config.h"
+#include "settings_file.h"
 #include "worker.h"
 
 
@@ -101,7 +103,8 @@ static uint64_t config_written_seq;
 
 // Deferred write state, under config_lck
 static bool config_dirty;
-static bool config_flush_scheduled;
+// Delay in seconds of the earliest write arranged, or -1 when none is
+static int config_flush_delay_scheduled = -1;
 
 
 /* ----------------------- Built-in default config ------------------------- */
@@ -451,8 +454,6 @@ config_get_device_reconnect(const char *device)
   return ret;
 }
 
-static int config_write_json_to_path(const char *path, const char *json_str, bool sync_file);
-
 static void
 config_log_file_state(const char *path, const struct stat *sb)
 {
@@ -470,10 +471,19 @@ config_ensure_exists(const char *path)
   struct stat sb;
   json_object *defaults;
   const char *json_str;
+  char bak[PATH_MAX];
+  int bak_errno;
   int ret;
 
   config_startup_actions = CONFIG_STARTUP_UNCHANGED;
   DPRINTF(E_DBG, L_CONF, "Checking for settings file '%s'\n", path);
+
+  ret = settings_file_dir_ensure(path);
+  if (ret < 0)
+    {
+      DPRINTF(E_LOG, L_CONF, "Could not create the settings directory for '%s': %s\n", path, strerror(-ret));
+      return -1;
+    }
 
   ret = stat(path, &sb);
   if (ret == 0)
@@ -486,6 +496,37 @@ config_ensure_exists(const char *path)
     {
       DPRINTF(E_LOG, L_CONF, "Could not stat settings file '%s': %s\n", path, strerror(errno));
       return -1;
+    }
+
+  // The previous complete copy, if the file was lost between a backup and a
+  // rename
+  snprintf(bak, sizeof(bak), "%s%s", path, SETTINGS_FILE_BAK_EXT);
+  if (access(bak, F_OK) == 0 && settings_file_copy(bak, path) == 0)
+    {
+      config_startup_actions |= CONFIG_STARTUP_RESTORED_BACKUP;
+      DPRINTF(E_WARN, L_CONF, "Settings file missing, restored from '%s'\n", bak);
+      return 0;
+    }
+
+  // The settings file used to live under the configuration directory. A start
+  // on the default path takes a copy of it and leaves it where it is. A caller
+  // that names a file with -c gets that file.
+  if (strcmp(path, SETTINGS_FILE) == 0 && stat(SETTINGS_FILE_LEGACY, &sb) == 0 && S_ISREG(sb.st_mode))
+    {
+      ret = settings_file_copy(SETTINGS_FILE_LEGACY, path);
+      if (ret == 0)
+	{
+	  config_startup_actions |= CONFIG_STARTUP_MIGRATED;
+	  DPRINTF(E_LOG, L_CONF, "Settings copied from '%s' to '%s'; the old file is left in place\n", SETTINGS_FILE_LEGACY, path);
+	  return 0;
+	}
+      if (ret == -EINVAL)
+	DPRINTF(E_WARN, L_CONF, "Legacy settings file '%s' does not parse; starting from defaults\n", SETTINGS_FILE_LEGACY);
+      else
+	{
+	  DPRINTF(E_LOG, L_CONF, "Could not copy settings from '%s' to '%s': %s\n", SETTINGS_FILE_LEGACY, path, strerror(-ret));
+	  return -1;
+	}
     }
 
   DPRINTF(E_WARN, L_CONF, "Settings file missing, creating defaults at '%s'\n", path);
@@ -505,10 +546,13 @@ config_ensure_exists(const char *path)
       return -1;
     }
 
-  ret = config_write_json_to_path(path, json_str, false);
+  ret = settings_file_write(path, json_str, strlen(json_str), &bak_errno);
   json_object_put(defaults);
   if (ret < 0)
-    return -1;
+    {
+      DPRINTF(E_LOG, L_CONF, "Could not write settings file '%s': %s\n", path, strerror(-ret));
+      return -1;
+    }
 
   config_startup_actions |= CONFIG_STARTUP_BOOTSTRAPPED;
   DPRINTF(E_INFO, L_CONF, "Created default settings file '%s'\n", path);
@@ -516,11 +560,50 @@ config_ensure_exists(const char *path)
   return 0;
 }
 
+// When started as root, gives the settings directory (only the default one: a
+// caller that names another file does not get its directory taken over) and
+// the backup file the runtime user as owner, so the daemon can replace the
+// settings file after it drops privileges.
+static void
+config_ensure_companions_access(void)
+{
+  char dir[PATH_MAX];
+  char bak[PATH_MAX];
+  struct stat sb;
+  char *slash;
+
+  if (geteuid() != (uid_t)0)
+    return;
+
+  snprintf(dir, sizeof(dir), "%s", config_path);
+  slash = strrchr(dir, '/');
+  if (slash && slash != dir)
+    {
+      *slash = '\0';
+      if (strcmp(dir, SETTINGS_DIR) == 0 && stat(dir, &sb) == 0 && S_ISDIR(sb.st_mode))
+	{
+	  if ((sb.st_uid != runas_uid || sb.st_gid != runas_gid) && chown(dir, runas_uid, runas_gid) < 0)
+	    DPRINTF(E_WARN, L_CONF, "Could not change owner/group of settings directory '%s': %s\n", dir, strerror(errno));
+	  if ((sb.st_mode & 0777) != SETTINGS_DIR_MODE && chmod(dir, SETTINGS_DIR_MODE) < 0)
+	    DPRINTF(E_WARN, L_CONF, "Could not change mode of settings directory '%s': %s\n", dir, strerror(errno));
+	}
+    }
+
+  snprintf(bak, sizeof(bak), "%s%s", config_path, SETTINGS_FILE_BAK_EXT);
+  if (stat(bak, &sb) == 0 && S_ISREG(sb.st_mode))
+    {
+      if ((sb.st_uid != runas_uid || sb.st_gid != runas_gid) && chown(bak, runas_uid, runas_gid) < 0)
+	DPRINTF(E_WARN, L_CONF, "Could not change owner/group of '%s': %s\n", bak, strerror(errno));
+      if ((sb.st_mode & 0777) != SETTINGS_FILE_MODE && chmod(bak, SETTINGS_FILE_MODE) < 0)
+	DPRINTF(E_WARN, L_CONF, "Could not change mode of '%s': %s\n", bak, strerror(errno));
+    }
+}
+
 int
 config_ensure_access(void)
 {
   struct stat sb;
-  mode_t desired_mode = 0644;
+  mode_t desired_mode = SETTINGS_FILE_MODE;
   bool owner_mismatch;
   bool mode_mismatch;
   bool need_repair;
@@ -529,6 +612,8 @@ config_ensure_access(void)
 
   if (!config_path)
     return -1;
+
+  config_ensure_companions_access();
 
   ret = stat(config_path, &sb);
   if (ret < 0)
@@ -657,80 +742,6 @@ set_device_obj_prepare(const char *device)
 
 /* ----------------------- API write-back ----------------------------------- */
 
-static int
-config_write_json_to_path(const char *path, const char *json_str, bool sync_file)
-{
-  char tmppath[PATH_MAX];
-  FILE *fp;
-  bool direct_write = false;
-  int ret;
-  int err;
-
-  if (!path || !json_str)
-    return -1;
-
-  snprintf(tmppath, sizeof(tmppath), "%s.tmp", path);
-
-  DPRINTF(E_DBG, L_CONF, "Writing settings file '%s'\n", path);
-
-  fp = fopen(tmppath, "w");
-  if (!fp)
-    {
-      /* If the config lives in a root-owned directory like /etc, the runtime
-       * user may still have write access to the file itself but not be allowed
-       * to create a sibling temporary file for atomic replace. Fall back to an
-       * in-place overwrite in that case.
-       */
-      if (errno != EACCES && errno != EPERM)
-        {
-          DPRINTF(E_LOG, L_CONF, "Could not open %s for writing: %s\n", tmppath, strerror(errno));
-          return -1;
-        }
-
-      fp = fopen(path, "w");
-      if (!fp)
-        {
-          DPRINTF(E_LOG, L_CONF, "Could not open %s for writing: %s\n", path, strerror(errno));
-          return -1;
-        }
-
-      direct_write = true;
-      DPRINTF(E_DBG, L_CONF, "Falling back to direct settings write for '%s'\n", path);
-    }
-
-  ret = fputs(json_str, fp);
-  if (ret >= 0)
-    ret = fputc('\n', fp);
-  // The new content must be on disk before the rename makes it the settings
-  // file, or a crash could leave an empty one
-  if (ret >= 0 && sync_file && (fflush(fp) != 0 || fsync(fileno(fp)) != 0))
-    ret = -1;
-  if (ret < 0)
-    {
-      err = errno;
-      fclose(fp);
-      DPRINTF(E_LOG, L_CONF, "Could not write %s: %s\n", direct_write ? path : tmppath, strerror(err));
-      return -1;
-    }
-  if (fclose(fp) != 0)
-    {
-      DPRINTF(E_LOG, L_CONF, "Could not write %s: %s\n", direct_write ? path : tmppath, strerror(errno));
-      return -1;
-    }
-
-  if (direct_write)
-    return 0;
-
-  ret = rename(tmppath, path);
-  if (ret < 0)
-    {
-      DPRINTF(E_LOG, L_CONF, "Could not rename %s to %s: %s\n", tmppath, path, strerror(errno));
-      return -1;
-    }
-
-  return 0;
-}
-
 // Caller holds config_lck. Returns a private copy of the serialised store and
 // sets *seq to its sequence number, or returns NULL.
 static char *
@@ -759,37 +770,44 @@ config_snapshot_take(uint64_t *seq)
 // Writes a snapshot to the settings file unless a newer one has already been
 // written, and frees it. config_path is only set by config_load() before other
 // threads exist and freed by config_unload() after they are gone, so it is
-// read here without config_lck. With wait false, returns 1 without writing if
-// another writer has the file, for callers that must not wait for its I/O.
+// read here without config_lck. Returns 0 on success (also when a newer
+// snapshot made this one unnecessary), -1 when the file could not be written.
 static int
-config_snapshot_write(char *json, uint64_t seq, bool sync_file, bool wait)
+config_snapshot_write(char *json, uint64_t seq)
 {
+  int bak_errno = 0;
   int ret = 0;
 
-  if (wait)
-    pthread_mutex_lock(&config_write_lck);
-  else if (pthread_mutex_trylock(&config_write_lck) != 0)
-    {
-      free(json);
-      return 1;
-    }
+  pthread_mutex_lock(&config_write_lck);
 
   if (seq > config_written_seq)
     {
-      ret = config_write_json_to_path(config_path, json, sync_file);
-      if (ret == 0)
-	config_written_seq = seq;
+      DPRINTF(E_DBG, L_CONF, "Writing settings file '%s'\n", config_path);
+
+      ret = settings_file_write(config_path, json, strlen(json), &bak_errno);
+      if (ret < 0)
+	DPRINTF(E_LOG, L_CONF, "Could not write settings file '%s': %s\n", config_path, strerror(-ret));
+      else
+	{
+	  if (ret > 0)
+	    DPRINTF(E_WARN, L_CONF, "Settings written but '%s%s' not refreshed: %s\n", config_path, SETTINGS_FILE_BAK_EXT, strerror(bak_errno));
+
+	  config_written_seq = seq;
+	  ret = 0;
+	}
     }
+
   pthread_mutex_unlock(&config_write_lck);
 
   free(json);
-  return ret;
+  return ret < 0 ? -1 : 0;
 }
 
 // Caller holds config_lck, which is released here: the store is serialised
 // under it and the file is written after it is let go. Returns 0 on success.
+// Called by worker threads and at startup, never by the player thread.
 static int
-config_commit_unlock(bool wait)
+config_commit_unlock(void)
 {
   char *json;
   uint64_t seq = 0;
@@ -799,7 +817,7 @@ config_commit_unlock(bool wait)
   if (!json)
     return -1;
 
-  return config_snapshot_write(json, seq, false, wait);
+  return config_snapshot_write(json, seq);
 }
 
 static uint64_t
@@ -821,7 +839,7 @@ config_flush_cb(void *arg)
   int ret;
 
   pthread_mutex_lock(&config_lck);
-  config_flush_scheduled = false;
+  config_flush_delay_scheduled = -1;
   if (config_dirty && root)
     {
       json = config_snapshot_take(&seq);
@@ -833,7 +851,7 @@ config_flush_cb(void *arg)
     return;
 
   start_ms = config_monotonic_ms();
-  ret = config_snapshot_write(json, seq, true, true);
+  ret = config_snapshot_write(json, seq);
   if (ret < 0)
     {
       // Keep the change pending so that the next write, or the flush at
@@ -847,49 +865,37 @@ config_flush_cb(void *arg)
   DPRINTF(E_INFO, L_CONF, "Settings written (deferred, %u ms)\n", (unsigned int)(config_monotonic_ms() - start_ms));
 }
 
-// Marks the store as changed and has a worker thread write it shortly, unless
-// that is already arranged. Never does I/O on the calling thread.
+// Marks the store as changed and has a worker thread write it after delay_sec,
+// unless a write at or before that time is already arranged. Never does I/O on
+// the calling thread.
 static void
-config_flush_request(void)
+config_flush_request(int delay_sec)
 {
   bool schedule;
 
   pthread_mutex_lock(&config_lck);
   config_dirty = true;
-  schedule = !config_flush_scheduled;
+  schedule = (config_flush_delay_scheduled < 0 || delay_sec < config_flush_delay_scheduled);
   if (schedule)
-    config_flush_scheduled = true;
+    config_flush_delay_scheduled = delay_sec;
   pthread_mutex_unlock(&config_lck);
 
   if (!schedule)
     return;
 
-  if (worker_execute(config_flush_cb, NULL, 0, CONFIG_FLUSH_DELAY_SEC) < 0)
+  if (worker_execute(config_flush_cb, NULL, 0, delay_sec) < 0)
     {
       // The change stays pending; the next request or the flush at shutdown
       // writes it
       pthread_mutex_lock(&config_lck);
-      config_flush_scheduled = false;
+      config_flush_delay_scheduled = -1;
       pthread_mutex_unlock(&config_lck);
     }
 }
 
-// Used by the per-device setters, which the player thread calls. If another
-// thread is writing the file, the change is handed to a worker thread instead
-// of waiting for that write.
-static int
-config_commit_unlock_nowait(void)
-{
-  int ret;
-
-  ret = config_commit_unlock(false);
-  if (ret != 1)
-    return ret;
-
-  config_flush_request();
-  return 0;
-}
-
+// Used by the per-device setters, which the player thread calls. The file is
+// written by a worker thread: at once for a pairing key, a moment later for
+// learned state, always synced to disk.
 int
 config_set_device_str(const char *device, const char *key, const char *value)
 {
@@ -908,7 +914,10 @@ config_set_device_str(const char *device, const char *key, const char *value)
 
   json_object_object_add(dev, key, value ? json_object_new_string(value) : NULL);
 
-  return config_commit_unlock_nowait();
+  pthread_mutex_unlock(&config_lck);
+
+  config_flush_request(0);
+  return 0;
 }
 
 int
@@ -929,7 +938,10 @@ config_set_device_int(const char *device, const char *key, int value)
 
   json_object_object_add(dev, key, json_object_new_int(value));
 
-  return config_commit_unlock_nowait();
+  pthread_mutex_unlock(&config_lck);
+
+  config_flush_request(0);
+  return 0;
 }
 
 int
@@ -951,7 +963,7 @@ config_set_device_int_deferred(const char *device, const char *key, int value)
   json_object_object_add(dev, key, json_object_new_int(value));
   pthread_mutex_unlock(&config_lck);
 
-  config_flush_request();
+  config_flush_request(CONFIG_FLUSH_DELAY_SEC);
   return 0;
 }
 
@@ -972,7 +984,7 @@ config_set_str(const char *key, const char *value)
           || (current && value && strcmp(current, value) != 0));
 
   json_object_object_add(root, key, value ? json_object_new_string(value) : NULL);
-  ret = config_commit_unlock(true);
+  ret = config_commit_unlock();
   if (ret == 0 && changed && config_key_requires_restart(key))
     {
       pthread_mutex_lock(&config_lck);
@@ -998,7 +1010,7 @@ config_delete(const char *key)
   pthread_mutex_lock(&config_lck);
   changed = (get_str_unlocked(key, NULL) != NULL);
   json_object_object_del(root, key);
-  ret = config_commit_unlock(true);
+  ret = config_commit_unlock();
   if (ret == 0 && changed && config_key_requires_restart(key))
     {
       pthread_mutex_lock(&config_lck);
@@ -1049,7 +1061,7 @@ config_set_int(const char *key, int value)
   pthread_mutex_lock(&config_lck);
   current = get_int_unlocked(key, INT_MIN);
   json_object_object_add(root, key, json_object_new_int(value));
-  ret = config_commit_unlock(true);
+  ret = config_commit_unlock();
   if (ret == 0 && current != value && config_key_requires_restart(key))
     {
       pthread_mutex_lock(&config_lck);
@@ -1072,7 +1084,7 @@ config_set_bool(const char *key, bool value)
   pthread_mutex_lock(&config_lck);
   current = get_bool_unlocked(key, !value);
   json_object_object_add(root, key, json_object_new_boolean(value));
-  ret = config_commit_unlock(true);
+  ret = config_commit_unlock();
   if (ret == 0 && current != value && config_key_requires_restart(key))
     {
       pthread_mutex_lock(&config_lck);
@@ -1146,7 +1158,7 @@ config_heal_defaults(void)
   DPRINTF(E_WARN, L_CONF, "Settings file was missing %d key(s); writing defaults to '%s'\n", added, config_path);
 
   pthread_mutex_lock(&config_lck);
-  return config_commit_unlock(true);
+  return config_commit_unlock();
 }
 
 int
@@ -1155,6 +1167,7 @@ config_load(const char *path)
   char hostname[HOST_NAME_MAX + 1];
   struct passwd *pw;
   const char *uid;
+  bool from_backup;
 
   config_path = strdup(path);
   if (!config_path)
@@ -1163,13 +1176,21 @@ config_load(const char *path)
       return -1;
     }
 
-  root = json_object_from_file(path);
+  root = settings_file_load(path, &from_backup);
   if (!root)
     {
-      fprintf(stderr, "config: could not parse '%s'\n", path);
+      fprintf(stderr, "config: could not parse '%s' or '%s%s'\n", path, path, SETTINGS_FILE_BAK_EXT);
       free(config_path);
       config_path = NULL;
       return -1;
+    }
+
+  if (from_backup)
+    {
+      // The logger is not set up yet, so this goes to stderr like the other
+      // messages here
+      config_startup_actions |= CONFIG_STARTUP_RESTORED_BACKUP;
+      fprintf(stderr, "config: '%s' did not parse, using '%s%s'\n", path, path, SETTINGS_FILE_BAK_EXT);
     }
 
   restart_required_pending = false;
@@ -1202,6 +1223,14 @@ config_load(const char *path)
   // The write happens as root here; config_ensure_access() (called next from
   // main) restores the intended owner and mode on the rewritten file.
   config_heal_defaults();
+
+  // A file read from the backup is rewritten now, so that the next start finds
+  // a good main file
+  if (from_backup && !(config_startup_actions & CONFIG_STARTUP_KEYS_HEALED))
+    {
+      pthread_mutex_lock(&config_lck);
+      config_commit_unlock();
+    }
 
   return 0;
 }
@@ -1251,11 +1280,11 @@ config_unload(void)
   pthread_mutex_unlock(&config_lck);
 
   if (json)
-    config_snapshot_write(json, seq, true, true);
+    config_snapshot_write(json, seq);
 
   pthread_mutex_lock(&config_lck);
   config_dirty = false;
-  config_flush_scheduled = false;
+  config_flush_delay_scheduled = -1;
   if (root)
     {
       json_object_put(root);

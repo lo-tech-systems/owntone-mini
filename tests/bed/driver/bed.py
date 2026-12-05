@@ -15,7 +15,7 @@ PROJECT = "owntone-bed"
 OWNTONE = "bed-owntone"
 API_BASE = "http://172.30.0.10:3689"
 LOG = "/var/log/owntone/owntone.log"
-SETTINGS = "/etc/owntone-settings.json"
+SETTINGS = "/var/lib/owntone-mini/owntone-settings.json"
 PRISTINE = "/tmp/owntone-settings.pristine.json"
 
 

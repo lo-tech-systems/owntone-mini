@@ -6,19 +6,30 @@ library or database configuration: the daemon reads audio from a named pipe
 
 ## The settings file
 
-- Default location: `$(sysconfdir)/owntone-settings.json`. When configured with
-  `--sysconfdir=/etc` this is `/etc/owntone-settings.json`. Use `-c <file>` on
-  the command line to read a different file.
+- Default location: `$(localstatedir)/lib/owntone-mini/owntone-settings.json`.
+  When configured with `--localstatedir=/var` this is
+  `/var/lib/owntone-mini/owntone-settings.json`. The daemon writes this file
+  (pairing keys, learned receiver capabilities, values set through the API),
+  so it lives in a directory the daemon's user owns. Use `-c <file>` on the
+  command line to read a different file.
+- If the file does not exist on the default path and
+  `$(sysconfdir)/owntone-settings.json` does, the daemon copies that file to
+  the default location at startup and leaves the old one in place.
 - If the file does not exist, the daemon creates it with the built-in defaults
   at startup.
 - If the file exists but lacks some keys (for example after an upgrade added
   new settings), the daemon adds the missing keys with their default values and
   writes the file back. Existing values are never changed by this.
-- The file is plain JSON. Comments are not allowed. If the file cannot be
-  parsed, the daemon refuses to start.
+- The file is plain JSON. Comments are not allowed.
+- The daemon writes the file atomically and syncs it to disk: the new content
+  goes to a temporary file, the previous version is kept as `<file>.bak`, and
+  the temporary file replaces the settings file. If the file cannot be parsed,
+  the daemon starts from `<file>.bak` and rewrites the file; it refuses to
+  start only when neither can be parsed.
 - The daemon runs as the user named in `uid`. When started as root it corrects
-  the file's owner and mode (`0644`) to match that user, so that the API can
-  write settings back.
+  the owner and mode (`0640`) of the file and its backup, and of the default
+  settings directory (`0750`), to match that user, so that the API can write
+  settings back.
 - Settings are read once at startup, unless the tables below say otherwise.
   Some can also be changed while running through the JSON API (see
   [json-api.md](json-api.md)). A change made through the API is written back to

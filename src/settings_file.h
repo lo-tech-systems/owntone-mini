@@ -33,10 +33,10 @@
 
 // Writes data (len bytes, and a trailing newline) to path so that at every
 // instant path and path.bak together hold at least one complete previous or
-// new copy: tmp file and fsync, the current file hard-linked to .bak, rename,
-// directory fsync. Mode SETTINGS_FILE_MODE. Returns 0, 1 when written but the
-// .bak could not be refreshed (errno kept in *bak_errno if non-NULL), or
-// -errno.
+// new copy: tmp file and fsync, the current file (if it parses) hard-linked to
+// .bak, rename, directory fsync. Mode SETTINGS_FILE_MODE. Returns 0, 1 when
+// written but the .bak could not be refreshed (errno kept in *bak_errno if
+// non-NULL), or -errno.
 int
 settings_file_write(const char *path, const char *data, size_t len, int *bak_errno);
 

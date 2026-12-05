@@ -93,6 +93,7 @@ settings_file_write(const char *path, const char *data, size_t len, int *bak_err
   char tmp[PATH_MAX];
   char bak[PATH_MAX];
   char dir[PATH_MAX];
+  json_object *current;
   int dirfd;
   int fd;
   int ret;
@@ -137,18 +138,26 @@ settings_file_write(const char *path, const char *data, size_t len, int *bak_err
     }
 
   // The current file becomes the backup by a hard link, so the backup is the
-  // previous complete file at every instant and there is no window with no file
-  if (unlink(bak) < 0 && errno != ENOENT)
+  // previous complete file at every instant and there is no window with no
+  // file. A current file that does not parse (or is missing) is not a copy
+  // worth keeping: the existing backup stays.
+  current = json_object_from_file(path);
+  if (current)
     {
-      result = 1;
-      if (bak_errno)
-	*bak_errno = errno;
-    }
-  else if (link(path, bak) < 0 && errno != ENOENT)
-    {
-      result = 1;
-      if (bak_errno)
-	*bak_errno = errno;
+      json_object_put(current);
+
+      if (unlink(bak) < 0 && errno != ENOENT)
+	{
+	  result = 1;
+	  if (bak_errno)
+	    *bak_errno = errno;
+	}
+      else if (link(path, bak) < 0)
+	{
+	  result = 1;
+	  if (bak_errno)
+	    *bak_errno = errno;
+	}
     }
 
   if (rename(tmp, path) < 0)

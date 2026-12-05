@@ -44,8 +44,11 @@
 # define HAVE_KQUEUE 1
 #endif
 
-// Default path for the settings file
-#define SETTINGS_FILE  CONFDIR "/owntone-settings.json"
+// The settings file lives in a directory the daemon's user owns, so that it
+// can be replaced atomically. The legacy location is read once, to migrate.
+#define SETTINGS_DIR          STATEDIR "/lib/owntone-mini"
+#define SETTINGS_FILE         SETTINGS_DIR "/owntone-settings.json"
+#define SETTINGS_FILE_LEGACY  CONFDIR "/owntone-settings.json"
 
 // Globals used by other modules (formerly in conffile.h)
 extern uint64_t libhash;
@@ -58,6 +61,8 @@ enum config_startup_actions
     CONFIG_STARTUP_BOOTSTRAPPED = (1 << 0),
     CONFIG_STARTUP_ACCESS_SELF_HEAL = (1 << 1),
     CONFIG_STARTUP_KEYS_HEALED = (1 << 2),
+    CONFIG_STARTUP_MIGRATED = (1 << 3),
+    CONFIG_STARTUP_RESTORED_BACKUP = (1 << 4),
   };
 
 // Ensure the settings file exists. If it is missing with ENOENT, create it
@@ -110,7 +115,8 @@ const char *config_get_device_str(const char *device, const char *key, const cha
 int         config_get_device_int(const char *device, const char *key, int fallback);
 bool        config_get_device_bool(const char *device, const char *key, bool fallback);
 
-// Persist a per-device string value (e.g. auth_key) into the JSON file.
+// Persist a per-device string value (e.g. auth_key) into the JSON file: written
+// by a worker thread straight away, synced to disk.
 // Creates the device entry and "airplay_devices" block if absent.
 int         config_set_device_str(const char *device, const char *key, const char *value);
 
