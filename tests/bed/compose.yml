@@ -10,6 +10,7 @@
 #   bed-ap1               AirPlay 1 only ("classic" image)
 #   bed-ap1-pw            AirPlay 1 with a password
 #   bed-ap2-f, bed-ap1-f  faultable AirPlay 2 and AirPlay 1 receivers
+#   bed-ap2-g             a second faultable AirPlay 2 receiver, so two buffered sessions can be faulted in the same second
 #
 # A faultable receiver is three containers: a holder that owns the address
 # and the network namespace, the receiver itself, and a fault sidecar in the
@@ -133,6 +134,30 @@ services:
     container_name: bed-ap2-f-fault
     network_mode: "service:ap2-f-net"
     depends_on: [ap2-f-net]
+    cap_add: [NET_ADMIN]
+    environment:
+      RTSP_PORT: "7000"
+
+  ap2-g-net:
+    <<: *fault
+    container_name: bed-ap2-g-net
+    networks:
+      bed:
+        ipv4_address: 172.30.0.24
+        mac_address: "02:42:ac:1e:00:18"
+
+  ap2-g:
+    <<: *ap2
+    container_name: bed-ap2-g
+    command: ["-a", "Bed AP2 G", "-o", "dummy", "-v"]
+    network_mode: "service:ap2-g-net"
+    depends_on: [ap2-g-net]
+
+  ap2-g-fault:
+    <<: *fault
+    container_name: bed-ap2-g-fault
+    network_mode: "service:ap2-g-net"
+    depends_on: [ap2-g-net]
     cap_add: [NET_ADMIN]
     environment:
       RTSP_PORT: "7000"

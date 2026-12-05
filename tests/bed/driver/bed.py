@@ -32,6 +32,7 @@ RECEIVERS = [
     Receiver("Bed AP2 A", "bed-ap2-a", "airplay", "172.30.0.21"),
     Receiver("Bed AP2 B", "bed-ap2-b", "airplay", "172.30.0.22"),
     Receiver("Bed AP2 F", "bed-ap2-f", "airplay", "172.30.0.23", "bed-ap2-f-fault"),
+    Receiver("Bed AP2 G", "bed-ap2-g", "airplay", "172.30.0.24", "bed-ap2-g-fault"),
     Receiver("Bed AP1", "bed-ap1", "raop", "172.30.0.31"),
     Receiver("Bed AP1 PW", "bed-ap1-pw", "raop", "172.30.0.32"),
     Receiver("Bed AP1 F", "bed-ap1-f", "raop", "172.30.0.33", "bed-ap1-f-fault"),
@@ -345,6 +346,14 @@ class Bed:
         try:
             return int(proc.stdout.strip())
         except ValueError:
+            return 0
+
+    def rss_kib(self):
+        """owntone-mini's resident set in KiB, from /proc."""
+        proc = docker("exec", OWNTONE, "sh", "-c", "grep VmRSS /proc/$(pidof owntone)/status", check=False)
+        try:
+            return int(proc.stdout.split()[1])
+        except (IndexError, ValueError):
             return 0
 
     def restart_owntone(self):

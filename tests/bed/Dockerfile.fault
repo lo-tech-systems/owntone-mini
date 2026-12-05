@@ -4,7 +4,7 @@
 # small method proxy for plaintext RTSP faults at the start of a session.
 FROM alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
-RUN apk add --no-cache iptables python3
+RUN apk add --no-cache iptables iproute2 python3 && tc -V
 
 COPY tests/bed/fault/ /fault/
 RUN chmod 755 /fault/fault.sh

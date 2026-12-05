@@ -17,12 +17,16 @@
 #   fault.sh poke                       close the receiver's half of a
 #                                       connection owntone has lost (after
 #                                       drop-live is cleared)
+#   fault.sh throttle RATE [DELAY_MS]   everything sent to this receiver is policed to RATE, replies delayed DELAY_MS
+#   fault.sh blackout [keep-mdns]       every packet dropped both ways; keep-mdns lets UDP 5353 through
+#   fault.sh selftest                   arms and clears a throttle, so the host kernel is known to allow it
 #   fault.sh status                     the armed rules and the proxy
 #   fault.sh trace                      the proxy's request trace
 set -eu
 
 PORT="${RTSP_PORT:?RTSP_PORT is not set}"
 PROXY_PORT=7701
+IFACE="${BED_IFACE:-eth0}"
 TRACE=/tmp/proxy-trace.jsonl
 
 chains() {
@@ -39,6 +43,8 @@ clear_all() {
   iptables -F BEDFAULT
   iptables -F BEDOUT
   iptables -t nat -F BEDNAT
+  tc qdisc del dev "$IFACE" ingress 2>/dev/null || true
+  tc qdisc del dev "$IFACE" root 2>/dev/null || true
   pkill -f /fault/methodproxy.py 2>/dev/null || true
   : > "$TRACE"
 }
@@ -89,6 +95,37 @@ case "$mode" in
       *)
         echo "unknown proxy fault: $kind" >&2; exit 2 ;;
     esac ;;
+  throttle)
+    # Everything owntone-mini sends to this receiver (RTSP, the buffered data
+    # connection, control and timing UDP, PTP, mDNS) is policed to RATE on
+    # ingress; everything the receiver sends back is delayed DELAY ms on egress
+    clear_all
+    rate="${1:?throttle needs a rate, for example 64kbit}"; delay="${2:-0}"
+    tc qdisc add dev "$IFACE" handle ffff: ingress
+    tc filter add dev "$IFACE" parent ffff: protocol all prio 1 u32 match u32 0 0 \
+      action police rate "$rate" burst 16k conform-exceed drop
+    if [ "$delay" -gt 0 ]; then
+      tc qdisc add dev "$IFACE" root netem delay "${delay}ms"
+    fi ;;
+  blackout)
+    # Every packet dropped, both ways, every port and protocol. With keep-mdns
+    # the receiver's mDNS (UDP 5353) still passes, so owntone-mini does not
+    # also lose the device from its list during a long blackout
+    clear_all
+    if [ "${1:-}" = keep-mdns ]; then
+      iptables -A BEDFAULT ! -i lo -p udp --dport 5353 -j ACCEPT
+      iptables -A BEDOUT ! -o lo -p udp --dport 5353 -j ACCEPT
+    fi
+    iptables -A BEDFAULT ! -i lo -j DROP
+    iptables -A BEDOUT ! -o lo -j DROP ;;
+  selftest)
+    # The host kernel must offer sch_ingress, cls_u32, act_police and sch_netem
+    # to a NET_ADMIN container; arms a throttle with a delay, shows it, clears it
+    "$0" throttle 1mbit 10
+    tc qdisc show dev "$IFACE"
+    tc filter show dev "$IFACE" parent ffff:
+    clear_all
+    echo "fault selftest ok" ;;
   poke)
     # After drop-live is lifted: close the receiver's half of the lost
     # connection (see poke.py)
@@ -98,6 +135,8 @@ case "$mode" in
     iptables -S BEDFAULT
     iptables -S BEDOUT
     iptables -t nat -S BEDNAT
+    tc qdisc show dev "$IFACE"
+    tc filter show dev "$IFACE" parent ffff: 2>/dev/null || true
     pgrep -fa /fault/methodproxy.py || true ;;
   trace)
     cat "$TRACE" 2>/dev/null || true ;;

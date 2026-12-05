@@ -195,6 +195,10 @@ def main():
                 bed.receiver(rx.name, "restart")
         rows = bed.wait_listed(timeout=90)
     bed.save_pristine_settings()
+    selftest = bed.fault("Bed AP2 F", "selftest")
+    if "fault selftest ok" not in selftest:
+        print("fault sidecar selftest failed:\n%s" % selftest, file=sys.stderr)
+        return 2
     with open(os.path.join(args.out, "receivers.json"), "w") as f:
         json.dump(bed.versions(), f, indent=1)
     bed.reset()
