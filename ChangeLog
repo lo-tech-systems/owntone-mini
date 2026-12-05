@@ -39,6 +39,34 @@
 - new: each output row's session carries retry (state, due_ms, attempt) and
   each output_state event retry_state; the capability recovery announces
   them in the event channel's hello and in api_features
+- change: the settings file is now kept in /var/lib/owntone-mini (under the
+  state directory the build was configured with). A file at the old location
+  is copied there on the first start and left in place. Every write goes
+  through a temporary file, is synced to disk and keeps the previous file as
+  a .bak, which is used when the file does not parse, instead of stopping.
+  The file and its backup are mode 0640. The pairing key of a speaker is
+  written by a worker thread, not the player thread
+- new: the service tells systemd when it is ready and stopping, and the
+  player loop pings a 30 second watchdog, so a daemon whose player has
+  stopped is restarted (the unit is now Type=notify)
+- change: a JSON API request whose player command is not taken up within
+  five seconds answers 503 {"error": "player_unresponsive"} instead of
+  waiting for ever
+- change: no CORS headers are sent unless allow_origin is set (it is empty by
+  default), a request with a body must be application/json (415 otherwise),
+  the remote-control port answers only the address of a known receiver (403
+  otherwise), and PUT /api/metadata takes only artwork_url
+  pipe-pict://current: a file path is refused and file artwork is no longer
+  read
+- change: every refusal from the JSON API has a JSON body with a named error
+  (and field), the access check's 401 and 403 included. A volume outside 0
+  to 100 is refused for a plain volume change as well
+- change: PUT /api/update applies the pipe settings and no longer reads the
+  settings file; a hand edit of the file is read at the next start
+- change: peer liveness in the built-in PTP is judged on the monotonic
+  clock, so a step of the system clock no longer marks every peer stale
+- change: a stereo AAC encoder costs 3 of the encoder budget (was 2), so a
+  two-core small board admits two of them, or one beside an ALAC master
 
 ## Version 1.6.1 - 2026-11-22
 
