@@ -194,13 +194,6 @@ def s07a(ctx):
     ctx.quiet(AP2, 1.0)
 
 
-S07B_FLAKY = {
-    "a": None,
-    "b": ("owntone: once the flush is given up the AirPlay 1 speaker is retried in some runs "
-          "(three failed attempts while the stall lasts) and left failed/lost in others"),
-}
-
-
 def s07b(side):
     name = F[side]
 
@@ -229,7 +222,7 @@ def s07b(side):
 
 
 for _side in "ab":
-    scenario("S07b" + _side, [F[_side]], flaky=S07B_FLAKY[_side], timing=[
+    scenario("S07b" + _side, [F[_side]], timing=[
         Mark("flush sent to failed", ("log", r"^\w+: Sending FLUSH\w* to %s" % q(F[_side])),
              ("event", F[_side], "failed"), 3.5, 4.8),
     ])(s07b(_side))
@@ -478,7 +471,8 @@ def gone_marks(name):
     ]
 
 
-@scenario("S17a", [AP2B], timing=gone_marks(AP2B))
+@scenario("S17a", [AP2B], timing=gone_marks(AP2B),
+          skip_log=[("relearn", r"^%s stopping -> stopped " % q(AP2B))])
 def s17a(ctx):
     """The receiver's container is stopped while streaming (docker stop), the
     device removed once owntone's mDNS view has lost it and the short grace
@@ -499,9 +493,11 @@ def s17a(ctx):
     ctx.log(r"^Adding AirPlay device %s" % q(AP2B), timeout=30)
     ctx.quiet(AP2B, 3.0)
     ctx.snapshot("back")
-    # A session once it is back: a removed device has to learn its
-    # capabilities again, which this shows, and the next scenario then finds
-    # the receiver as it would after any other
+    # A session once it is back, so the next scenario finds the receiver as
+    # it would after any other: a removed device learns its capabilities
+    # again. Whether this session is realtime or buffered depends on whether
+    # the capability probe from mDNS got in first, so its log is left out
+    ctx.mark("relearn")
     ctx.start(AP2B)
     ctx.sleep(2)
     ctx.stop(AP2B)

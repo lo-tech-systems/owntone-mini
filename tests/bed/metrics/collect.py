@@ -149,7 +149,8 @@ def exported(build, files):
     out = {}
     for f in files:
         base = os.path.splitext(os.path.basename(f))[0]
-        objs = glob.glob(os.path.join(build, os.path.dirname(f), "owntone-%s.o" % base))
+        objs = (glob.glob(os.path.join(build, os.path.dirname(f), "%s.o" % base))
+                or glob.glob(os.path.join(build, os.path.dirname(f), "owntone-%s.o" % base)))
         if not objs:
             continue
         nm = run(["nm", "--defined-only", "-g", objs[0]])
