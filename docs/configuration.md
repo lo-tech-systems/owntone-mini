@@ -103,7 +103,7 @@ that is noted.
 | `user_agent` | string | Derived from the build (`<product>/<version>`) | Up to 255 bytes, no control characters | `User-Agent` header sent on AirPlay RTSP requests. Useful when a receiver behaves differently depending on the sender. Not written to the file by default. An empty string sent through the API removes the key and restores the derived value, and GET always reports the effective value. Restart required. | Yes (`misc`) |
 | `port` | integer | `3689` | A free TCP port | Port for the HTTP JSON API. Not written to the file by default. Restart required. | No |
 | `bind_address` | string | Not set (all addresses) | An IP address, or `::` | Address the HTTP, AirPlay and PTP services bind to. When set, mDNS discovery is also limited to the interface that has this address. `::` is the same as not setting it. Not written to the file by default. | No |
-| `allow_origin` | string | `"*"` | An origin, `*`, or empty | Value of the `Access-Control-Allow-Origin` header on API responses. An empty string turns the header off. Not written to the file by default. | No |
+| `allow_origin` | string | `""` | An origin, `*`, or empty | Value of the `Access-Control-Allow-Origin` header on API responses. An empty string (the default) sends no CORS headers and answers no preflight request. Not written to the file by default. | No |
 | `admin_password` | string | Not set | Any string | Password for HTTP basic auth (user `admin`) for clients outside `trusted_networks`. Not written to the file by default. | No |
 | `trusted_networks` | list of strings | `["lan"]` | See [Access control](#access-control) | Which clients may use the API without a password. | No |
 | `airplay_devices` | object | `{}` | See [Per-device settings](#per-device-settings) | Settings for individual speakers, keyed by device name. | No |
@@ -224,11 +224,11 @@ these values are understood:
 authentication with user name `admin` and this password. If no password is
 set, requests from untrusted clients are refused with 403 Forbidden.
 
-**`allow_origin`**: sent as the CORS `Access-Control-Allow-Origin` header on
-API responses, so that a web page served from another origin can call the API.
-The default `*` allows any origin. Set a specific origin such as
-`"http://192.168.1.20:8080"` to restrict it, or an empty string to omit the
-header.
+**`allow_origin`**: off by default: no CORS header and no preflight answer. Set
+it, for example to `"http://192.168.1.20:8080"`, only for a browser page served
+from another origin that must call the API; it is then sent as the
+`Access-Control-Allow-Origin` header on API responses, and `*` allows any
+origin.
 
 **`port`** and **`bind_address`**: the API listens on TCP port `port` (default
 3689). With no `bind_address` it listens on all IPv4 addresses, and on all IPv6

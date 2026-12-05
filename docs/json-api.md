@@ -26,29 +26,38 @@ Access to the API is decided by the address the request comes from.
   `admin_password` is set in the configuration file. In that case the server
   asks for HTTP basic authentication with the user name `admin` and that
   password, and answers `401 Unauthorized` until valid credentials are sent.
-- Responses carry an `Access-Control-Allow-Origin` header set from the
-  `allow_origin` configuration value, which defaults to `*`. An empty value
-  turns the header off. CORS preflight (`OPTIONS`) requests are answered when
-  it is set.
+- Responses carry no CORS headers, and `OPTIONS` preflight requests are not
+  answered, unless the `allow_origin` configuration value is set. It is empty by
+  default. Set it only for a browser page on another origin that must call the
+  API.
 - The server listens on the port given by `port` in the configuration file,
   `3689` by default.
 
 ## Errors
 
-A request to a path or method that is not listed here gets `400 Bad Request`.
-Errors are returned as an HTML page, except where an endpoint below says its
-error body is JSON, in the form `{"error": "message"}`. The status codes each
-endpoint can return are listed in its section.
+Every response with a status of 400 or above carries `Content-Type:
+application/json` and a body `{"error": "<name>"}`. The name says what was
+wrong. When the error is about one field
+of the request body or one part of the path, the body also has `"field":
+"<name>"`; and where a human sentence helps (the settings validators), a
+`"message"` as well. A request to a path or method that is not listed here gets
+`400` with `{"error": "unknown_endpoint"}`. The status codes each endpoint can
+return are listed in its section.
+
+A `PUT` or `POST` that has a body must send `Content-Type: application/json`;
+otherwise the answer is `415` with `{"error": "unsupported_media_type"}`. A
+request without a body needs no content type.
 
 | Code | Meaning |
 | ---- | ------- |
-| 400 | Invalid or missing request body, bad value, unknown output id, or unknown path |
-| 401 | Credentials needed (see above) |
-| 403 | Address not trusted and no `admin_password` set |
+| 400 | Unknown path (`unknown_endpoint`), invalid or missing request body, bad value, or unknown output id |
+| 401 | Credentials needed (see above): `{"error": "unauthorized"}` |
+| 403 | Address not trusted and no `admin_password` set: `{"error": "forbidden"}` |
 | 404 | Unknown setting |
 | 409 | An output's `include_tv` option cannot be changed while it is selected (`{"error": "reselect_required"}`), `include_tv: false` was sent for an Apple TV that does not lead a group of HomePods at the moment (`{"error": "group_not_present"}`), or a PIN was sent while the output has a session or an operation in flight (`{"error": "busy"}`) |
-| 500 | The server could not carry out the request |
-| 503 | Not sent by the output endpoints: a buffered output refused for want of encoder capacity is reported as its session state |
+| 415 | The request has a body that is not `application/json` (`unsupported_media_type`) |
+| 500 | The server could not carry out the request (`internal`) |
+| 503 | The player did not take up a command within 5 seconds (`{"error": "player_unresponsive"}`), or a status the server answers without a name of its own (`unavailable`). A buffered output refused for want of encoder capacity is not an error reply: it is reported as its session state |
 
 ## Player
 

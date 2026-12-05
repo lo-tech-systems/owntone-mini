@@ -44,6 +44,7 @@
 #include "logger.h"
 #include "owntone_config.h"
 #include "misc.h"
+#include "httpd_jsonapi_errors.h"
 #include "worker.h"
 #include "evthr.h"
 #include "httpd.h"
@@ -204,13 +205,14 @@ modules_search(const char *path)
 
 
 /* --------------------------- REQUEST HELPERS ------------------------------ */
-
 static void
 cors_headers_add(struct httpd_request *hreq, const char *allow_origin)
 {
-  if (allow_origin)
-    httpd_header_add(hreq->out_headers, "Access-Control-Allow-Origin", httpd_allow_origin);
+  // No origin configured, no CORS headers at all
+  if (!allow_origin)
+    return;
 
+  httpd_header_add(hreq->out_headers, "Access-Control-Allow-Origin", allow_origin);
   httpd_header_add(hreq->out_headers, "Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   httpd_header_add(hreq->out_headers, "Access-Control-Allow-Headers", "authorization");
 }
@@ -528,6 +530,20 @@ httpd_send_reply_end(struct httpd_request *hreq)
   httpd_send(hreq, HTTPD_REPLY_END, 0, NULL, NULL, NULL);
 }
 
+// A reply to a JSON API request that refuses it carries {"error": "<name>"}
+// instead of an HTML page
+static bool
+httpd_json_error_wanted(struct httpd_request *hreq)
+{
+  return hreq->module && hreq->module->type == MODULE_JSONAPI;
+}
+
+static void
+httpd_json_error_body(struct evbuffer *out, int status)
+{
+  evbuffer_add_printf(out, "{\"error\":\"%s\"}", jsonapi_generic_error_name(status));
+}
+
 // This is a modified version of evhttp_send_error (credit libevent)
 void
 httpd_send_error(struct httpd_request *hreq, int error, const char *reason)
@@ -537,10 +553,13 @@ httpd_send_error(struct httpd_request *hreq, int error, const char *reason)
 
   cors_headers_add(hreq, httpd_allow_origin);
 
-  httpd_header_add(hreq->out_headers, "Content-Type", "text/html");
+  httpd_header_add(hreq->out_headers, "Content-Type", httpd_json_error_wanted(hreq) ? "application/json" : "text/html");
   httpd_header_add(hreq->out_headers, "Connection", "close");
 
-  evbuffer_add_printf(hreq->out_body, ERR_PAGE, error, reason, reason);
+  if (httpd_json_error_wanted(hreq))
+    httpd_json_error_body(hreq->out_body, error);
+  else
+    evbuffer_add_printf(hreq->out_body, ERR_PAGE, error, reason, reason);
 
   httpd_send(hreq, HTTPD_REPLY_COMPLETE, error, reason, NULL, NULL);
 }
@@ -651,7 +670,13 @@ httpd_basic_auth(struct httpd_request *hreq, const char *user, const char *passw
     }
 
   httpd_header_add(hreq->out_headers, "WWW-Authenticate", header);
-  evbuffer_add_printf(hreq->out_body, ERR_PAGE, HTTP_UNAUTHORIZED, "Unauthorized", "Authorization required");
+  if (httpd_json_error_wanted(hreq))
+    {
+      httpd_header_add(hreq->out_headers, "Content-Type", "application/json");
+      httpd_json_error_body(hreq->out_body, HTTP_UNAUTHORIZED);
+    }
+  else
+    evbuffer_add_printf(hreq->out_body, ERR_PAGE, HTTP_UNAUTHORIZED, "Unauthorized", "Authorization required");
   httpd_send_reply(hreq, HTTP_UNAUTHORIZED, "Unauthorized", HTTPD_SEND_NO_GZIP);
   return -1;
 }
@@ -704,7 +729,7 @@ httpd_init(void)
 
   // Read config
   httpd_port = config_get_int("port", 3689);
-  httpd_allow_origin = config_get_str("allow_origin", "*");
+  httpd_allow_origin = config_get_str("allow_origin", "");
   if (strlen(httpd_allow_origin) == 0)
     httpd_allow_origin = NULL;
 

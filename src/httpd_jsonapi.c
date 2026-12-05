@@ -52,6 +52,7 @@
 #include "upnp_follow.h"
 #include "outputs.h"
 #include "input.h"
+#include "httpd_jsonapi_errors.h"
 
 // How long an API request waits for the player thread to take up a command
 #define JSONAPI_PLAYER_TIMEOUT_MS 5000
@@ -1206,6 +1207,43 @@ static struct httpd_uri_map adm_handlers[] =
 
 /* ------------------------------- JSON API --------------------------------- */
 
+// Sends the reply for a status the handler (or the dispatcher) settled on. An
+// error reply that has no body yet gets one with the generic name of its
+// status, so that every refusal carries a JSON body.
+static void
+jsonapi_send_status(struct httpd_request *hreq, int status_code)
+{
+  if (status_code == HTTP_OK)
+    {
+      httpd_header_add(hreq->out_headers, "Content-Type", "application/json");
+      httpd_send_reply(hreq, status_code, "OK", HTTPD_SEND_NO_GZIP);
+      return;
+    }
+
+  if (status_code == HTTP_NOCONTENT)
+    {
+      httpd_send_reply(hreq, status_code, "No Content", HTTPD_SEND_NO_GZIP);
+      return;
+    }
+
+  if (status_code == HTTP_NOTMODIFIED)
+    {
+      httpd_send_reply(hreq, HTTP_NOTMODIFIED, NULL, HTTPD_SEND_NO_GZIP);
+      return;
+    }
+
+  // Anything else that is not an error status is a mistake in a handler
+  if (status_code < 400)
+    status_code = HTTP_INTERNAL;
+
+  if (evbuffer_get_length(hreq->out_body) == 0)
+    jsonapi_reply_error(hreq, status_code, jsonapi_generic_error_name(status_code));
+  else if (!httpd_header_find(hreq->out_headers, "Content-Type"))
+    httpd_header_add(hreq->out_headers, "Content-Type", "application/json");
+
+  httpd_send_reply(hreq, status_code, jsonapi_reason(status_code), HTTPD_SEND_NO_GZIP);
+}
+
 static void
 jsonapi_request(struct httpd_request *hreq)
 {
@@ -1219,7 +1257,19 @@ jsonapi_request(struct httpd_request *hreq)
   if (!hreq->handler)
     {
       DPRINTF(E_LOG, L_WEB, "Unrecognized JSON API request: '%s'\n", hreq->uri);
-      httpd_send_error(hreq, HTTP_BADREQUEST, "Bad Request");
+      jsonapi_reply_error(hreq, HTTP_BADREQUEST, "unknown_endpoint");
+      jsonapi_send_status(hreq, HTTP_BADREQUEST);
+      return;
+    }
+
+  // A body that is not JSON is not for this API; a request with no body at all
+  // needs no content type
+  if (hreq->method != HTTPD_METHOD_GET && hreq->in_body && evbuffer_get_length(hreq->in_body) > 0
+      && !content_type_is_json(httpd_header_find(hreq->in_headers, "Content-Type")))
+    {
+      DPRINTF(E_LOG, L_WEB, "JSON API request '%s' from %s refused: body is not application/json\n", hreq->uri, hreq->peer_address ? hreq->peer_address : "?");
+      jsonapi_reply_error(hreq, HTTP_UNSUPPORTEDMEDIA, "unsupported_media_type");
+      jsonapi_send_status(hreq, HTTP_UNSUPPORTEDMEDIA);
       return;
     }
 
@@ -1239,52 +1289,7 @@ jsonapi_request(struct httpd_request *hreq)
   if (status_code >= 400)
     DPRINTF(E_LOG, L_WEB, "JSON api request failed with error code %d (%s)\n", status_code, hreq->uri);
 
-  switch (status_code)
-    {
-      case HTTP_OK:                  /* 200 OK */
-	httpd_header_add(hreq->out_headers, "Content-Type", "application/json");
-	httpd_send_reply(hreq, status_code, "OK", HTTPD_SEND_NO_GZIP);
-	break;
-      case HTTP_NOCONTENT:           /* 204 No Content */
-	httpd_send_reply(hreq, status_code, "No Content", HTTPD_SEND_NO_GZIP);
-	break;
-      case HTTP_NOTMODIFIED:         /* 304 Not Modified */
-	httpd_send_reply(hreq, HTTP_NOTMODIFIED, NULL, HTTPD_SEND_NO_GZIP);
-	break;
-      case HTTP_BADREQUEST:          /* 400 Bad Request */
-	if (evbuffer_get_length(hreq->out_body) > 0)
-	  httpd_send_reply(hreq, status_code, "Bad Request", HTTPD_SEND_NO_GZIP);
-	else
-	  httpd_send_error(hreq, status_code, "Bad Request");
-	break;
-      case 403:
-	httpd_send_error(hreq, status_code, "Forbidden");
-	break;
-      case HTTP_NOTFOUND:            /* 404 Not Found */
-	httpd_send_error(hreq, status_code, "Not Found");
-	break;
-      case HTTP_CONFLICT:            /* 409 Conflict */
-	if (evbuffer_get_length(hreq->out_body) > 0)
-	  httpd_send_reply(hreq, status_code, "Conflict", HTTPD_SEND_NO_GZIP);
-	else
-	  httpd_send_error(hreq, status_code, "Conflict");
-	break;
-      case HTTP_SERVUNAVAIL:            /* 503 Service Unavailable */
-	if (evbuffer_get_length(hreq->out_body) > 0)
-	  httpd_send_reply(hreq, status_code, "Service Unavailable", HTTPD_SEND_NO_GZIP);
-	else
-	  httpd_send_error(hreq, status_code, "Service Unavailable");
-	break;
-      case HTTP_INTERNAL:            /* 500 Internal Server Error */
-	if (evbuffer_get_length(hreq->out_body) > 0)
-	  httpd_send_reply(hreq, status_code, "Internal Server Error", HTTPD_SEND_NO_GZIP);
-	else
-	  httpd_send_error(hreq, HTTP_INTERNAL, "Internal Server Error");
-	break;
-      default:
-	httpd_send_error(hreq, HTTP_INTERNAL, "Internal Server Error");
-	break;
-    }
+  jsonapi_send_status(hreq, status_code);
 }
 
 static int
