@@ -5384,19 +5384,58 @@ outputs_deinit_cmd(void *arg, int *retval)
 
 /* ------------------------------- Player API ------------------------------- */
 
+// A limit the JSON API sets on its own thread before calling into the player;
+// internal callers never set one and wait as before
+static __thread int player_cmd_timeout_ms;
+static __thread bool player_cmd_timed_out;
+
+void
+player_command_timeout_set(int timeout_ms)
+{
+  player_cmd_timeout_ms = timeout_ms;
+  player_cmd_timed_out = false;
+}
+
+bool
+player_command_timed_out(void)
+{
+  return player_cmd_timed_out;
+}
+
+// Runs a command on the player thread and waits for it. With a limit set on
+// this thread, gives up when the player does not take the command up in time
+// and returns -1.
+static int
+player_exec_sync(command_function func, command_function func_bh, void *arg)
+{
+  int ret;
+
+  if (player_cmd_timeout_ms <= 0)
+    return commands_exec_sync(cmdbase, func, func_bh, arg);
+
+  if (commands_exec_sync_timed(cmdbase, func, func_bh, arg, player_cmd_timeout_ms, &ret) == COMMANDS_SYNC_TIMEOUT)
+    {
+      player_cmd_timed_out = true;
+      DPRINTF(E_LOG, L_PLAYER, "The player did not take up a command within %d ms\n", player_cmd_timeout_ms);
+      return -1;
+    }
+
+  return ret;
+}
+
 int
 player_get_status(struct player_status *status)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, get_status, NULL, status);
+  ret = player_exec_sync(get_status, NULL, status);
   return ret;
 }
 
 int
 player_input_config_reload(void)
 {
-  return commands_exec_sync(cmdbase, input_config_reload_cmd, NULL, NULL);
+  return player_exec_sync(input_config_reload_cmd, NULL, NULL);
 }
 
 int
@@ -5405,7 +5444,7 @@ player_memstats_sample(int *sessions, int *enc_in_use, int *enc_budget)
   struct memstats_sample sample = { 0 };
   int ret;
 
-  ret = commands_exec_sync(cmdbase, memstats_sample_cmd, NULL, &sample);
+  ret = player_exec_sync(memstats_sample_cmd, NULL, &sample);
   if (ret < 0)
     return ret;
 
@@ -5433,7 +5472,7 @@ player_playback_start(void)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_start, playback_start_bh, NULL);
+  ret = player_exec_sync(playback_start, playback_start_bh, NULL);
 
   return ret;
 }
@@ -5453,7 +5492,7 @@ player_playback_start_byitem(struct db_queue_item *queue_item)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_start_item, playback_start_bh, queue_item);
+  ret = player_exec_sync(playback_start_item, playback_start_bh, queue_item);
 
   return ret;
 }
@@ -5466,7 +5505,7 @@ player_playback_start_byid(uint32_t id)
 
   cmdarg.id = id;
 
-  ret = commands_exec_sync(cmdbase, playback_start_id, playback_start_bh, &cmdarg);
+  ret = player_exec_sync(playback_start_id, playback_start_bh, &cmdarg);
 
   return ret;
 }
@@ -5476,7 +5515,7 @@ player_playback_stop(void)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_stop, NULL, NULL);
+  ret = player_exec_sync(playback_stop, NULL, NULL);
   return ret;
 }
 
@@ -5485,7 +5524,7 @@ player_playback_abort(void)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_abort, NULL, NULL);
+  ret = player_exec_sync(playback_abort, NULL, NULL);
   return ret;
 }
 
@@ -5494,7 +5533,7 @@ player_playback_pause(void)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_pause, playback_pause_bh, NULL);
+  ret = player_exec_sync(playback_pause, playback_pause_bh, NULL);
   return ret;
 }
 
@@ -5511,11 +5550,11 @@ player_playback_flush(void)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, playback_flush, NULL, NULL);
+  ret = player_exec_sync(playback_flush, NULL, NULL);
   if (ret < 0)
     return ret;
 
-  ret = commands_exec_sync(cmdbase, speaker_start_all, NULL, NULL);
+  ret = player_exec_sync(speaker_start_all, NULL, NULL);
   return ret;
 }
 
@@ -5527,7 +5566,7 @@ player_speaker_enumerate(spk_enum_cb cb, void *arg)
   spk_enum.cb = cb;
   spk_enum.arg = arg;
 
-  commands_exec_sync(cmdbase, speaker_enumerate, NULL, &spk_enum);
+  player_exec_sync(speaker_enumerate, NULL, &spk_enum);
 }
 
 int
@@ -5538,7 +5577,7 @@ player_speaker_set(uint64_t *ids)
 
   speaker_set_param.device_ids = ids;
 
-  ret = commands_exec_sync(cmdbase, speaker_set, speaker_generic_bh, &speaker_set_param);
+  ret = player_exec_sync(speaker_set, speaker_generic_bh, &speaker_set_param);
 
   return ret;
 }
@@ -5552,7 +5591,7 @@ player_speaker_get_byid(struct player_speaker_info *spk, uint64_t id)
   param.spk_id = id;
   param.spk_info = spk;
 
-  ret = commands_exec_sync(cmdbase, speaker_get_byid, NULL, &param);
+  ret = player_exec_sync(speaker_get_byid, NULL, &param);
   return ret;
 }
 
@@ -5565,7 +5604,7 @@ player_speaker_get_byactiveremote(struct player_speaker_info *spk, uint32_t acti
   param.active_remote = active_remote;
   param.spk_info = spk;
 
-  ret = commands_exec_sync(cmdbase, speaker_get_byactiveremote, NULL, &param);
+  ret = player_exec_sync(speaker_get_byactiveremote, NULL, &param);
   return ret;
 }
 
@@ -5578,7 +5617,7 @@ player_speaker_get_byaddress(struct player_speaker_info *spk, const char *addres
   param.address = address;
   param.spk_info = spk;
 
-  ret = commands_exec_sync(cmdbase, speaker_get_byaddress, NULL, &param);
+  ret = player_exec_sync(speaker_get_byaddress, NULL, &param);
   return ret;
 }
 
@@ -5591,7 +5630,7 @@ player_speaker_get_byindex(struct player_speaker_info *spk, uint32_t index)
   param.index = index;
   param.spk_info = spk;
 
-  ret = commands_exec_sync(cmdbase, speaker_get_byindex, NULL, &param);
+  ret = player_exec_sync(speaker_get_byindex, NULL, &param);
   return ret;
 }
 
@@ -5605,7 +5644,7 @@ player_speaker_enable(uint64_t id, int include_tv, int volume)
   param.include_tv = include_tv;
   param.volume = volume;
 
-  ret = commands_exec_sync(cmdbase, speaker_enable, speaker_generic_bh, &param);
+  ret = player_exec_sync(speaker_enable, speaker_generic_bh, &param);
 
   return ret;
 }
@@ -5615,7 +5654,7 @@ player_speaker_disable(uint64_t id)
 {
   int ret;
 
-  ret = commands_exec_sync(cmdbase, speaker_disable, speaker_generic_bh, &id);
+  ret = player_exec_sync(speaker_disable, speaker_generic_bh, &id);
 
   return ret;
 }
@@ -5628,7 +5667,7 @@ player_speaker_authorize(uint64_t id, const char *pin)
   param.spk_id = id;
   param.pin = pin;
 
-  return commands_exec_sync(cmdbase, speaker_authorize, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_authorize, speaker_generic_bh, &param);
 }
 
 int
@@ -5641,7 +5680,7 @@ player_speaker_authorize_then_select(uint64_t id, const char *pin, int include_t
   param.include_tv = include_tv;
   param.volume = volume;
 
-  return commands_exec_sync(cmdbase, speaker_authorize_then_select, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_authorize_then_select, speaker_generic_bh, &param);
 }
 
 int
@@ -5652,7 +5691,7 @@ player_speaker_format_set(uint64_t id, enum media_format format)
   param.spk_id = id;
   param.format = format;
 
-  return commands_exec_sync(cmdbase, speaker_format_set, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_format_set, speaker_generic_bh, &param);
 }
 
 int
@@ -5663,7 +5702,7 @@ player_speaker_offset_ms_set(uint64_t id, int offset_ms)
   param.spk_id = id;
   param.offset_ms = offset_ms;
 
-  return commands_exec_sync(cmdbase, speaker_offset_ms_set, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_offset_ms_set, speaker_generic_bh, &param);
 }
 
 int
@@ -5674,7 +5713,7 @@ player_speaker_hold_set(uint64_t id, bool held)
   param.spk_id = id;
   param.held = held;
 
-  return commands_exec_sync(cmdbase, speaker_hold_set, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_hold_set, speaker_generic_bh, &param);
 }
 
 int
@@ -5686,7 +5725,7 @@ player_speaker_mute_set(uint64_t id, bool muted)
   param.spk_id = id;
   param.muted = muted;
 
-  return commands_exec_sync(cmdbase, speaker_mute_set, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_mute_set, speaker_generic_bh, &param);
 }
 
 int
@@ -5697,7 +5736,7 @@ player_speaker_mode_set(uint64_t id, enum output_mode mode)
   param.spk_id = id;
   param.mode   = mode;
 
-  return commands_exec_sync(cmdbase, speaker_mode_set, speaker_generic_bh, &param);
+  return player_exec_sync(speaker_mode_set, speaker_generic_bh, &param);
 }
 
 
@@ -5715,7 +5754,7 @@ player_volume_set(int vol)
 
   cmdarg.intval = vol;
 
-  ret = commands_exec_sync(cmdbase, volume_set, volume_generic_bh, &cmdarg);
+  ret = player_exec_sync(volume_set, volume_generic_bh, &cmdarg);
 
   return ret;
 }
@@ -5735,7 +5774,7 @@ player_volume_setrel_speaker(uint64_t id, int relvol)
   vol_param.spk_id = id;
   vol_param.volume = relvol;
 
-  ret = commands_exec_sync(cmdbase, volume_setrel_speaker, volume_generic_bh, &vol_param);
+  ret = player_exec_sync(volume_setrel_speaker, volume_generic_bh, &vol_param);
 
   return ret;
 }
@@ -5755,7 +5794,7 @@ player_volume_setabs_speaker(uint64_t id, int vol)
   vol_param.spk_id = id;
   vol_param.volume = vol;
 
-  ret = commands_exec_sync(cmdbase, volume_setabs_speaker, volume_generic_bh, &vol_param);
+  ret = player_exec_sync(volume_setabs_speaker, volume_generic_bh, &vol_param);
 
   return ret;
 }
@@ -5771,7 +5810,7 @@ player_volume_setraw_speaker(uint64_t id, const char *volstr)
   vol_param.no_send_back = false;
   vol_param.asks = false;
 
-  ret = commands_exec_sync(cmdbase, volume_setraw_speaker, volume_generic_bh, &vol_param);
+  ret = player_exec_sync(volume_setraw_speaker, volume_generic_bh, &vol_param);
 
   return ret;
 }
@@ -5792,7 +5831,7 @@ player_volume_asked_speaker(uint64_t id, int vol)
   vol_param.volume = vol;
   vol_param.asks = true;
 
-  return commands_exec_sync(cmdbase, volume_setraw_speaker, volume_generic_bh, &vol_param);
+  return player_exec_sync(volume_setraw_speaker, volume_generic_bh, &vol_param);
 }
 
 int
@@ -5818,7 +5857,7 @@ player_volume_reported_speaker(uint64_t id, const char *volstr, const char *verb
 int
 player_volume_followed_report(struct player_followed_report *r)
 {
-  return commands_exec_sync(cmdbase, volume_followed_report, volume_followed_bh, r);
+  return player_exec_sync(volume_followed_report, volume_followed_bh, r);
 }
 
 int
@@ -5826,7 +5865,7 @@ player_speaker_follow_state_set(uint64_t id, enum output_volume_follow state)
 {
   struct follow_state_param p = { .id = id, .state = state };
 
-  return commands_exec_sync(cmdbase, speaker_follow_state_set, speaker_follow_state_bh, &p);
+  return player_exec_sync(speaker_follow_state_set, speaker_follow_state_bh, &p);
 }
 
 /* ------------------- Non-blocking commands used by mDNS ------------------- */

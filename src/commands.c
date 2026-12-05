@@ -19,7 +19,9 @@
 #include "commands.h"
 
 #include <errno.h>
+#include <time.h>
 #include <fcntl.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +31,19 @@
 
 #include "logger.h"
 #include "misc.h"
+
+// Who owns a command: one made by commands_exec_sync() lives on its caller's
+// stack for its whole life. A timed command is on the heap; whoever moves it to
+// its terminal state frees it: the caller after DONE, or the loop when it takes
+// an ABANDONED one off the pipe. A timed caller never touches the command after
+// it has moved it from QUEUED to ABANDONED.
+enum command_progress
+{
+  CMD_QUEUED = 0,
+  CMD_RUNNING,
+  CMD_DONE,
+  CMD_ABANDONED,
+};
 
 struct command
 {
@@ -41,6 +56,7 @@ struct command
   int nonblock;
   int ret;
   int pending;
+  atomic_int state;
 };
 
 struct commands_base
@@ -79,8 +95,23 @@ static void
 command_cb_sync(struct commands_base *cmdbase, struct command *cmd)
 {
   enum command_state cmdstate;
+  int expected;
 
   CHECK_ERR(L_MAIN, pthread_mutex_lock(&cmd->lck));
+
+  // A timed caller that gave up before the loop got here has gone; the loop
+  // frees what is left of its command and carries on
+  expected = CMD_QUEUED;
+  if (!atomic_compare_exchange_strong(&cmd->state, &expected, CMD_RUNNING))
+    {
+      pthread_mutex_unlock(&cmd->lck);
+      pthread_mutex_destroy(&cmd->lck);
+      pthread_cond_destroy(&cmd->cond);
+      free(cmd);
+
+      event_add(cmdbase->command_event, NULL);
+      return;
+    }
 
   cmdstate = cmd->func(cmd->arg, &cmd->ret);
   if (cmdstate == COMMAND_PENDING)
@@ -98,6 +129,7 @@ command_cb_sync(struct commands_base *cmdbase, struct command *cmd)
   event_add(cmdbase->command_event, NULL);
 
   // Signal the calling thread that the command execution finished
+  atomic_store(&cmd->state, CMD_DONE);
   CHECK_ERR(L_MAIN, pthread_cond_signal(&cmd->cond));
   CHECK_ERR(L_MAIN, pthread_mutex_unlock(&cmd->lck));
 
@@ -287,6 +319,7 @@ commands_exec_end(struct commands_base *cmdbase, int retvalue)
   /* Process commands again */
   event_add(cmdbase->command_event, NULL);
 
+  atomic_store(&current_cmd->state, CMD_DONE);
   CHECK_ERR(L_MAIN, pthread_cond_signal(&current_cmd->cond));
   CHECK_ERR(L_MAIN, pthread_mutex_unlock(&current_cmd->lck));
 }
@@ -337,6 +370,86 @@ commands_exec_sync(struct commands_base *cmdbase, command_function func, command
   CHECK_ERR(L_MAIN, pthread_mutex_destroy(&cmd.lck));
 
   return cmd.ret;
+}
+
+/*
+ * As commands_exec_sync(), but gives up when the loop has not taken the command
+ * up within timeout_ms: returns COMMANDS_SYNC_TIMEOUT and func is never called.
+ * A command the loop has started is waited for to its end, since func uses the
+ * caller's memory.
+ *
+ * @return 0 with *cmd_ret set when the command ran, COMMANDS_SYNC_TIMEOUT when
+ *         the loop never took it up, -1 when it could not be sent
+ */
+int
+commands_exec_sync_timed(struct commands_base *cmdbase, command_function func, command_function func_bh, void *arg, int timeout_ms, int *cmd_ret)
+{
+  struct command *cmd;
+  struct timespec deadline;
+  pthread_condattr_t attr;
+  int expected;
+  int ret;
+
+  CHECK_NULL(L_MAIN, cmd = calloc(1, sizeof(struct command)));
+  cmd->func = func;
+  cmd->func_bh = func_bh;
+  cmd->arg = arg;
+  cmd->nonblock = 0;
+  atomic_init(&cmd->state, CMD_QUEUED);
+
+  CHECK_ERR(L_MAIN, mutex_init(&cmd->lck));
+  CHECK_ERR(L_MAIN, pthread_condattr_init(&attr));
+  CHECK_ERR(L_MAIN, pthread_condattr_setclock(&attr, CLOCK_MONOTONIC));
+  CHECK_ERR(L_MAIN, pthread_cond_init(&cmd->cond, &attr));
+  pthread_condattr_destroy(&attr);
+
+  CHECK_ERR(L_MAIN, pthread_mutex_lock(&cmd->lck));
+
+  ret = send_command(cmdbase, cmd);
+  if (ret < 0)
+    {
+      DPRINTF(E_LOG, L_MAIN, "Error sending command\n");
+      pthread_mutex_unlock(&cmd->lck);
+      pthread_cond_destroy(&cmd->cond);
+      pthread_mutex_destroy(&cmd->lck);
+      free(cmd);
+      return -1;
+    }
+
+  clock_gettime(CLOCK_MONOTONIC, &deadline);
+  deadline.tv_sec += timeout_ms / 1000;
+  deadline.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+  if (deadline.tv_nsec >= 1000000000L)
+    {
+      deadline.tv_sec++;
+      deadline.tv_nsec -= 1000000000L;
+    }
+
+  while (atomic_load(&cmd->state) != CMD_DONE)
+    {
+      ret = pthread_cond_timedwait(&cmd->cond, &cmd->lck, &deadline);
+      if (ret != ETIMEDOUT)
+	continue;
+
+      expected = CMD_QUEUED;
+      if (atomic_compare_exchange_strong(&cmd->state, &expected, CMD_ABANDONED))
+	{
+	  // The loop frees the command when it comes to it
+	  pthread_mutex_unlock(&cmd->lck);
+	  return COMMANDS_SYNC_TIMEOUT;
+	}
+
+      // The loop is running it (or has finished): wait for it without a limit
+      deadline.tv_sec += 3600;
+    }
+
+  *cmd_ret = cmd->ret;
+  pthread_mutex_unlock(&cmd->lck);
+  pthread_cond_destroy(&cmd->cond);
+  pthread_mutex_destroy(&cmd->lck);
+  free(cmd);
+
+  return 0;
 }
 
 /*

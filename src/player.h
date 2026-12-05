@@ -134,6 +134,18 @@ struct player_status {
 
 typedef void (*spk_enum_cb)(struct player_speaker_info *spk, void *arg);
 
+// Limits how long the calling thread waits for the player thread to take up a
+// command (0 for no limit, the default). Meant for the JSON API's worker
+// threads. Per thread; setting it also clears player_command_timed_out().
+void
+player_command_timeout_set(int timeout_ms);
+
+// True when a player call on this thread gave up because the player thread did
+// not take up its command within the limit; such a call returned -1 (or an
+// empty result) without running.
+bool
+player_command_timed_out(void);
+
 int
 player_get_status(struct player_status *status);
 

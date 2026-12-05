@@ -53,6 +53,9 @@
 #include "outputs.h"
 #include "input.h"
 
+// How long an API request waits for the player thread to take up a command
+#define JSONAPI_PLAYER_TIMEOUT_MS 5000
+
 
 
 static inline void
@@ -1220,7 +1223,18 @@ jsonapi_request(struct httpd_request *hreq)
       return;
     }
 
+  // The player thread takes up a command at once or the loop is in trouble;
+  // do not park an API worker for ever on it
+  player_command_timeout_set(JSONAPI_PLAYER_TIMEOUT_MS);
   status_code = hreq->handler(hreq);
+  player_command_timeout_set(0);
+
+  if (player_command_timed_out())
+    {
+      evbuffer_drain(hreq->out_body, evbuffer_get_length(hreq->out_body));
+      httpd_header_remove(hreq->out_headers, "Content-Type");
+      status_code = jsonapi_reply_error(hreq, HTTP_SERVUNAVAIL, "player_unresponsive");
+    }
 
   if (status_code >= 400)
     DPRINTF(E_LOG, L_WEB, "JSON api request failed with error code %d (%s)\n", status_code, hreq->uri);

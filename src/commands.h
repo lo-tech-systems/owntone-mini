@@ -47,6 +47,16 @@ commands_exec_end(struct commands_base *cmdbase, int retvalue);
 int
 commands_exec_sync(struct commands_base *cmdbase, command_function func, command_function func_bh, void *arg);
 
+#define COMMANDS_SYNC_TIMEOUT 1
+
+// As commands_exec_sync(), but gives up when the loop has not taken the
+// command up within timeout_ms: returns COMMANDS_SYNC_TIMEOUT and func is never
+// called. A command the loop has started is waited for to its end, since func
+// uses the caller's memory. Returns 0 with *cmd_ret set when the command ran,
+// -1 when it could not be sent.
+int
+commands_exec_sync_timed(struct commands_base *cmdbase, command_function func, command_function func_bh, void *arg, int timeout_ms, int *cmd_ret);
+
 int
 commands_exec_async(struct commands_base *cmdbase, command_function func, void *arg);
 
