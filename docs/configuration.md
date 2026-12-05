@@ -34,8 +34,9 @@ library or database configuration: the daemon reads audio from a named pipe
   Some can also be changed while running through the JSON API (see
   [json-api.md](json-api.md)). A change made through the API is written back to
   the file immediately. Settings that need a restart are flagged in the table.
-  Edit the file while the daemon is stopped, because the daemon rewrites the
-  whole file whenever it saves a setting.
+  Edit the file while the daemon is stopped: it is read only at start, and the
+  daemon rewrites the whole file whenever it saves a setting. `PUT /api/update`
+  does not read it either; to apply a hand edit, restart the daemon.
 - The repository file `owntone-settings.json` is a reference template. It is
   not installed.
 

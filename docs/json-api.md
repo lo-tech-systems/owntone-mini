@@ -59,6 +59,30 @@ request without a body needs no content type.
 | 500 | The server could not carry out the request (`internal`) |
 | 503 | The player did not take up a command within 5 seconds (`{"error": "player_unresponsive"}`), or a status the server answers without a name of its own (`unavailable`). A buffered output refused for want of encoder capacity is not an error reply: it is reported as its session state |
 
+The names the JSON API sends, with the `field` where there is one:
+
+| Status | `error` | `field` | When |
+| ------ | ------- | ------- | ---- |
+| 400 | `unknown_endpoint` | | The path or method is not one listed here |
+| 400 | `invalid_body` | | The body is missing or not a JSON object |
+| 400 | `invalid_value` | `value`, `volume`, `pin`, `mode`, `format`, `outputs`, `item_id`, `position` | The named field has a value that is not accepted (a wrong type, out of range, or not one of the allowed values). The settings endpoint adds a `message` |
+| 400 | `missing_field` | `outputs` | A required field is absent |
+| 400 | `invalid_output_id` | | The output id in the path is not a number |
+| 400 | `unknown_output` | | No output has that id |
+| 400 | `unknown_item` | | No queue item has that id or position |
+| 400 | `rejected` | `offset_ms`, `mode`, `muted`, `selected`, `volume`, `hold`, `pin`, `format`, `outputs` | The value is well formed but the player refused it for that output |
+| 404 | `unknown_setting` | `<category>/<option>` | No such setting |
+| 409 | `reselect_required`, `group_not_present`, `busy`, `not_holdable` | | See the output endpoints |
+| 415 | `unsupported_media_type` | | The body is not `application/json` |
+| 401 | `unauthorized` | | Credentials needed |
+| 403 | `forbidden` | | Address not trusted and no `admin_password` set |
+| 500 | `internal`, `rescan_failed` | | The server could not carry out the request |
+| 503 | `player_unresponsive` | | The player did not take up a command within 5 seconds |
+
+A status with no name of its own is sent with its generic name: `bad_request`,
+`unauthorized`, `forbidden`, `not_found`, `conflict`, `unsupported_media_type`,
+`internal` or `unavailable`.
+
 ## Player
 
 | Method | Endpoint | Description |
@@ -517,7 +541,7 @@ curl -X PUT "http://localhost:3689/api/outputs/set" \
 | ------ | -------- | ----------- |
 | GET | `/api/config` | Get configuration information |
 | GET | `/api/library` | Get basic health/status information |
-| PUT | `/api/update` | Reload configuration, apply any changed pipe settings live, and refresh the in-memory pipe item |
+| PUT | `/api/update` | Apply any changed pipe settings live, and refresh the in-memory pipe item |
 
 ### Config
 
@@ -603,9 +627,9 @@ GET /api/library
 
 ### Update
 
-Reloads configuration, applies any changed pipe settings live, and refreshes the in-memory synthetic pipe queue item.
+Applies pipe settings already set through the API live, and refreshes the in-memory synthetic pipe queue item. It does not read the settings file: the settings the daemon holds are authoritative while it runs, and a hand-edited file is read at the next start.
 
-If `misc/pipe_path` or `misc/pipe_autostart` changed on disk, the running pipe input is reconfigured immediately.
+If `misc/pipe_path` or `misc/pipe_autostart` was changed through the API, the running pipe input is reconfigured immediately.
 If there is no relevant change, this endpoint is effectively a no-op for the pipe runtime.
 
 **Endpoint**
@@ -618,9 +642,8 @@ PUT /api/update
 
 Returns HTTP `204 No Content` on success.
 
-Returns HTTP `500 Internal Server Error` with a JSON error object if the
-configuration cannot be reloaded or the updated pipe configuration cannot be
-applied. In the second case the previous pipe path stays in use.
+Returns HTTP `500 Internal Server Error` with `{"error": "rescan_failed"}` if the
+updated pipe configuration cannot be applied; the previous pipe path stays in use.
 
 ## Settings
 
@@ -642,7 +665,7 @@ in the path. An unknown setting gives HTTP `404 Not Found`.
 | --- | ---- | ----- |
 | `name` | string | Option name |
 | `type` | integer | `0` = integer, `1` = boolean, `2` = string |
-| `value` | varies | Current value in use. For `misc/pipe_path` this is the live path currently used by the running server, which may differ from the persisted on-disk value until `PUT /api/update` applies the change. |
+| `value` | varies | Current value in use. For `misc/pipe_path` this is the live path currently used by the running server, which may differ from the stored value until `PUT /api/update` applies the change. |
 
 ### Supported settings
 
@@ -734,11 +757,13 @@ Status codes other than `200`:
 | 404 | No such setting |
 | 500 | The setting could not be saved |
 
-If `pipe_path` or `user_agent` validation fails, the 400 response has a JSON body like:
+If `pipe_path`, `user_agent` or another setting with a fixed set of values fails validation, the 400 response names the problem and carries a sentence for people:
 
 ```json
 {
-  "error": "Invalid pipe_path: '/tmp/example.fifo' does not exist, is not a FIFO, or is not accessible"
+  "error": "invalid_value",
+  "field": "value",
+  "message": "Invalid pipe_path: '/tmp/example.fifo' does not exist, is not a FIFO, or is not accessible"
 }
 ```
 

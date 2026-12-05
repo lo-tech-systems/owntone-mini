@@ -81,10 +81,28 @@ def s03(ctx):
     ctx.end()
 
 
+def restart_owntone_unrecorded(ctx):
+    """Restarts owntone so that it reads the settings file, keeping the restart
+    out of the record: the capture is stopped over it and resumes at the end of
+    the log once every receiver is listed again. The capture and the feed run
+    inside the container, so both go with the restart; the feed is started
+    again and the player is playing it when this returns, as it was before,
+    with what that produced dropped from the record."""
+    ctx.capture.stop()
+    ctx.bed.restart_owntone()
+    ctx.bed.wait_listed(timeout=90, settle=5)
+    ctx.capture.start(log_offset=ctx.bed.log_size())
+    since = ctx.stream.cursor()
+    ctx.capture.send("feed start 600")
+    ctx.log(r"Autostarting pipe", timeout=10, since=since)
+    with ctx.stream.cond:
+        del ctx.stream.records[since:]
+
+
 def set_password(ctx, password):
     """The S04 mechanism: the password is read when the receiver is
-    resolved, so edit the settings, reload them, and make the receiver
-    announce itself again."""
+    resolved, and the settings file only at start, so edit the settings,
+    restart owntone, and make the receiver announce itself again."""
     settings = ctx.bed.read_settings()
     devices = settings.setdefault("airplay_devices", {})
     if password is None:
@@ -92,6 +110,7 @@ def set_password(ctx, password):
     else:
         devices[AP1PW] = {"password": password}
     ctx.bed.write_settings(settings)
+    restart_owntone_unrecorded(ctx)
     ctx.update()
     ctx.receiver(AP1PW, "restart")
     ctx.log(r"^Adding AirPlay device %s" % q(AP1PW), timeout=20)
@@ -101,7 +120,7 @@ def set_password(ctx, password):
 @scenario("S04", [AP1PW])
 def s04(ctx):
     """AirPlay 1 with a password: none configured, a wrong one, the right
-    one (settings edit, PUT /api/update, receiver restart for each). Stop by
+    one (settings edit, owntone restart, PUT /api/update, receiver restart for each). Stop by
     deselect."""
     ctx.play()
     ctx.mark("no password")

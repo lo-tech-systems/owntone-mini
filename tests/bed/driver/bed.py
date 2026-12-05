@@ -216,6 +216,9 @@ class Bed:
     def __init__(self):
         self.api = Api()
         self.last_used = {}
+        # Set when a scenario edits the settings file, which owntone reads only
+        # at start
+        self.settings_edited = False
 
     def used(self, names):
         """Notes that a scenario has just used these receivers."""
@@ -293,17 +296,21 @@ class Bed:
         return json.loads(docker("exec", OWNTONE, "cat", SETTINGS).stdout)
 
     def write_settings(self, settings):
+        self.settings_edited = True
         docker("exec", "-i", OWNTONE, "sh", "-c", "cat > %s" % SETTINGS,
                stdin=json.dumps(settings, indent=2) + "\n")
 
     def restore_settings(self):
-        """Puts the bed's settings back and has owntone reload them, when a
-        scenario changed them."""
-        same = docker("exec", OWNTONE, "cmp", "-s", SETTINGS, PRISTINE, check=False)
-        if same.returncode == 0:
+        """Puts the bed's settings back and restarts owntone so that it reads
+        them, when a scenario edited them through write_settings(). The file
+        is read only at start. (The daemon also rewrites the file itself, for
+        what it learns about receivers; that is not a reason to restart.)"""
+        if not self.settings_edited:
             return False
         docker("exec", OWNTONE, "cp", PRISTINE, SETTINGS)
-        self.api.request("PUT", "/api/update")
+        self.settings_edited = False
+        self.restart_owntone()
+        self.wait_listed(timeout=90, settle=5)
         return True
 
     # --- receivers and faults ------------------------------------------------------

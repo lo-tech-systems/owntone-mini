@@ -921,7 +921,7 @@ logger_init(char *file, char *domains, int severity, char *logformat)
     fprintf(stderr, "Failed to set permissions on logfile: %s\n", strerror(errno));
 
   /* Own a copy of the path; the caller's string may live in the config JSON
-   * tree, which is freed and rebuilt on config_reload() */
+   * tree, which is freed when the settings are unloaded */
   logfilename = strdup(file);
   if (!logfilename)
     {

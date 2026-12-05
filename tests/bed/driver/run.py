@@ -194,7 +194,6 @@ def main():
             if rx.name not in listed:
                 bed.receiver(rx.name, "restart")
         rows = bed.wait_listed(timeout=90)
-    bed.save_pristine_settings()
     selftest = bed.fault("Bed AP2 F", "selftest")
     if "fault selftest ok" not in selftest:
         print("fault sidecar selftest failed:\n%s" % selftest, file=sys.stderr)
@@ -204,6 +203,12 @@ def main():
     bed.reset()
     for name, modes in warm_up(bed, rows, args.out).items():
         print("warm-up %s: %s" % (name, "; ".join(modes)), flush=True)
+    # What the warm-up taught owntone about the receivers is written to the
+    # settings file a moment later. The file is saved after that as the one to
+    # go back to, since owntone reads it only at start and a restart must not
+    # lose what it has learned.
+    time.sleep(3)
+    bed.save_pristine_settings()
 
     results = {}
     runs = {sid: [] for sid in wanted}

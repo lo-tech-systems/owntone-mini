@@ -127,7 +127,7 @@ struct input_definition
   // Initialization function called during startup
   int (*init)(void);
 
-  // Reload runtime configuration after config_reload()
+  // Reload runtime configuration after a settings change
   int (*config_reload)(void);
 
   // Optional. Called at the very start of shutdown, before any thread or
@@ -246,7 +246,7 @@ int
 input_init(void);
 
 /*
- * Reload runtime input configuration after config_reload().
+ * Reload runtime input configuration after a settings change.
  */
 int
 input_config_reload(void);

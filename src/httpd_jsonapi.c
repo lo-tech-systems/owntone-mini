@@ -158,22 +158,50 @@ safe_json_add_date_from_string(json_object *obj, const char *key, const char *va
   json_object_object_add(obj, key, json_object_new_string(result));
 }
 
+// Writes the JSON body of an error reply: the error name, and when there is one
+// the field it is about and a human sentence. Returns the status code, so a
+// handler can "return jsonapi_reply_error(...)".
 static int
-jsonapi_reply_error(struct httpd_request *hreq, int status_code, const char *message)
+jsonapi_reply_error_detail(struct httpd_request *hreq, int status_code, const char *name, const char *field, const char *message)
 {
   json_object *jreply;
   int ret;
 
   CHECK_NULL(L_WEB, jreply = json_object_new_object());
-  safe_json_add_string(jreply, "error", message);
+  safe_json_add_string(jreply, "error", name);
+  if (field)
+    safe_json_add_string(jreply, "field", field);
+  if (message)
+    safe_json_add_string(jreply, "message", message);
 
   httpd_header_add(hreq->out_headers, "Content-Type", "application/json");
-  ret = evbuffer_add_printf(hreq->out_body, "%s", json_object_to_json_string(jreply));
+  ret = evbuffer_add_printf(hreq->out_body, "%s", json_object_to_json_string_ext(jreply, JSON_C_TO_STRING_NOSLASHESCAPE));
   if (ret < 0)
     DPRINTF(E_WARN, L_WEB, "Failed to write error response body\n");
 
   jparse_free(jreply);
   return status_code;
+}
+
+static int
+jsonapi_reply_error(struct httpd_request *hreq, int status_code, const char *name)
+{
+  return jsonapi_reply_error_detail(hreq, status_code, name, NULL, NULL);
+}
+
+static int
+jsonapi_reply_error_field(struct httpd_request *hreq, int status_code, const char *name, const char *field)
+{
+  return jsonapi_reply_error_detail(hreq, status_code, name, field, NULL);
+}
+
+static int
+jsonapi_reply_unknown_setting(struct httpd_request *hreq, const char *category, const char *option)
+{
+  char field[96];
+
+  snprintf(field, sizeof(field), "%s/%s", category, option);
+  return jsonapi_reply_error_field(hreq, HTTP_NOTFOUND, "unknown_setting", field);
 }
 
 /* ---- Flat settings table backed by owntone_config ---- */
@@ -238,7 +266,7 @@ jsonapi_reply_settings_option_get(struct httpd_request *hreq)
   if (!entry)
     {
       DPRINTF(E_LOG, L_WEB, "Unknown setting '%s/%s'\n", categoryname, optionname);
-      return HTTP_NOTFOUND;
+      return jsonapi_reply_unknown_setting(hreq, categoryname, optionname);
     }
 
   CHECK_NULL(L_WEB, jreply = json_object_new_object());
@@ -328,14 +356,14 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
   if (!entry)
     {
       DPRINTF(E_LOG, L_WEB, "Unknown setting '%s/%s'\n", categoryname, optionname);
-      return HTTP_NOTFOUND;
+      return jsonapi_reply_unknown_setting(hreq, categoryname, optionname);
     }
 
   request = jparse_obj_from_evbuffer(hreq->in_body);
   if (!request)
     {
       DPRINTF(E_LOG, L_WEB, "Missing request body for setting '%s/%s'\n", categoryname, optionname);
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "invalid_body");
     }
 
   if (entry->type == SETTING_TYPE_INT && jparse_contains_key(request, "value", json_type_int))
@@ -356,7 +384,7 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
               snprintf(errmsg, sizeof(errmsg), "Invalid pipe_path: '%s' does not exist, is not a FIFO, or is not accessible", value);
               DPRINTF(E_LOG, L_WEB, "%s\n", errmsg);
               jparse_free(request);
-              return jsonapi_reply_error(hreq, HTTP_BADREQUEST, errmsg);
+              return jsonapi_reply_error_detail(hreq, HTTP_BADREQUEST, "invalid_value", "value", errmsg);
             }
         }
       else if (strcmp(entry->config_key, "user_agent") == 0)
@@ -367,7 +395,7 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
               snprintf(errmsg, sizeof(errmsg), "Invalid user_agent: must be at most 255 bytes with no control characters");
               DPRINTF(E_LOG, L_WEB, "%s\n", errmsg);
               jparse_free(request);
-              return jsonapi_reply_error(hreq, HTTP_BADREQUEST, errmsg);
+              return jsonapi_reply_error_detail(hreq, HTTP_BADREQUEST, "invalid_value", "value", errmsg);
             }
         }
       else if (strcmp(entry->config_key, "device_volume_echo") == 0)
@@ -377,7 +405,7 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
               snprintf(errmsg, sizeof(errmsg), "Invalid device_volume_echo: must be 'off', 'reporter' or 'group'");
               DPRINTF(E_LOG, L_WEB, "%s\n", errmsg);
               jparse_free(request);
-              return jsonapi_reply_error(hreq, HTTP_BADREQUEST, errmsg);
+              return jsonapi_reply_error_detail(hreq, HTTP_BADREQUEST, "invalid_value", "value", errmsg);
             }
         }
       else if (strcmp(entry->config_key, "airplay_setpeers") == 0)
@@ -387,7 +415,7 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
               snprintf(errmsg, sizeof(errmsg), "Invalid airplay_setpeers: must be 'auto', 'all' or 'off'");
               DPRINTF(E_LOG, L_WEB, "%s\n", errmsg);
               jparse_free(request);
-              return jsonapi_reply_error(hreq, HTTP_BADREQUEST, errmsg);
+              return jsonapi_reply_error_detail(hreq, HTTP_BADREQUEST, "invalid_value", "value", errmsg);
             }
         }
 
@@ -400,7 +428,7 @@ jsonapi_reply_settings_option_put(struct httpd_request *hreq)
     {
       DPRINTF(E_LOG, L_WEB, "Invalid value for setting '%s/%s': %s\n", categoryname, optionname, json_object_to_json_string(request));
       jparse_free(request);
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "invalid_value", "value");
     }
 
   if (ret < 0)
@@ -516,9 +544,10 @@ jsonapi_reply_config(struct httpd_request *hreq)
 
 
 /*
- * Endpoint to reload config and re-populate the in-memory queue.
- * Applies live pipe configuration changes (pipe_path, pipe_autostart).
- * Returns 204 No Content on success.
+ * Endpoint to rescan: applies pipe settings already in the store (pipe_path,
+ * pipe_autostart) to the running input and refreshes the in-memory queue item.
+ * Does not read the settings file: the store is authoritative while the daemon
+ * runs. Returns 204 No Content on success.
  */
 static int
 jsonapi_reply_update(struct httpd_request *hreq)
@@ -527,16 +556,10 @@ jsonapi_reply_update(struct httpd_request *hreq)
   char *old_pipe_path_saved;
   int ret;
 
-  /* Save the current live pipe_path before reloading, so we can roll back
-   * the config if the input module rejects the new value. */
+  /* Save the current live pipe_path, so we can roll back the store if the
+   * input module rejects the value in it. */
   old_pipe_path = db_queue_get_pipe_path();
   old_pipe_path_saved = old_pipe_path ? strdup(old_pipe_path) : NULL;
-
-  if (config_reload() < 0)
-    {
-      free(old_pipe_path_saved);
-      return jsonapi_reply_error(hreq, HTTP_INTERNAL, "Failed to reload configuration");
-    }
 
   ret = player_input_config_reload();
   if (ret < 0)
@@ -547,7 +570,7 @@ jsonapi_reply_update(struct httpd_request *hreq)
       if (old_pipe_path_saved)
         config_set_str("pipe_path", old_pipe_path_saved);
       free(old_pipe_path_saved);
-      return jsonapi_reply_error(hreq, HTTP_INTERNAL, "Failed to apply updated input configuration");
+      return jsonapi_reply_error(hreq, HTTP_INTERNAL, "rescan_failed");
     }
 
   /* If pipe_path changed (ret > 0), update the queue item to match. */
@@ -693,7 +716,7 @@ jsonapi_reply_outputs_get_byid(struct httpd_request *hreq)
     {
       DPRINTF(E_LOG, L_WEB, "No valid output id given to outputs endpoint '%s'\n", hreq->path);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "invalid_output_id");
     }
 
   ret = player_speaker_get_byid(&speaker_info, output_id);
@@ -702,7 +725,7 @@ jsonapi_reply_outputs_get_byid(struct httpd_request *hreq)
     {
       DPRINTF(E_LOG, L_WEB, "No output found for '%s'\n", hreq->path);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "unknown_output");
     }
 
   jreply = speaker_to_json(&speaker_info);
@@ -714,7 +737,7 @@ jsonapi_reply_outputs_get_byid(struct httpd_request *hreq)
 }
 
 // The "mode" field of PUT /api/outputs/[output_id]. Unknown mode strings are a
-// bad request; unsupported-but-valid modes are handled inside
+// bad request (-2); unsupported-but-valid modes are handled inside
 // player_speaker_mode_set (warn + no-op). airplay2_surround_stereo/_upmix are
 // accepted here for any device. They select a 5.1 AAC buffered stream, but
 // only for a standalone Apple TV; on any other device the output falls through
@@ -732,10 +755,14 @@ output_mode_put(json_object *request, uint64_t output_id)
        strcmp(mode_str, "airplay2_buffered_24") != 0 &&
        strcmp(mode_str, "airplay2_surround_stereo") != 0 &&
        strcmp(mode_str, "airplay2_surround_upmix") != 0))
-    return -1;
+    return -2;
 
   return player_speaker_mode_set(output_id, output_mode_from_string(mode_str));
 }
+
+// What a request that is refused says: the error name and the field it is about
+#define OUTPUT_PUT_FAIL(name, field) \
+  do { err_name = (name); err_field = (field); goto error; } while (0)
 
 /*
  * PUT /api/outputs/[output_id]
@@ -743,6 +770,8 @@ output_mode_put(json_object *request, uint64_t output_id)
 static int
 jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 {
+  const char *err_name = "rejected";
+  const char *err_field = NULL;
   uint64_t output_id;
   json_object *request = NULL;
   bool has_selected;
@@ -761,14 +790,14 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
   if (ret < 0)
     {
       DPRINTF(E_LOG, L_WEB, "No valid output id given to outputs endpoint '%s'\n", hreq->path);
-      goto error;
+      OUTPUT_PUT_FAIL("invalid_output_id", NULL);
     }
 
   request = jparse_obj_from_evbuffer(hreq->in_body);
   if (!request)
     {
       DPRINTF(E_LOG, L_WEB, "Failed to parse incoming request\n");
-      goto error;
+      OUTPUT_PUT_FAIL("invalid_body", NULL);
     }
 
   if (jparse_contains_key(request, "offset_ms", json_type_int))
@@ -776,7 +805,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
       offset_ms = jparse_int_from_obj(request, "offset_ms");
       ret = player_speaker_offset_ms_set(output_id, offset_ms);
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "offset_ms");
     }
 
   has_selected = jparse_contains_key(request, "selected", json_type_boolean);
@@ -792,7 +821,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
     {
       ret = output_mode_put(request, output_id);
       if (ret < 0)
-        goto error;
+        OUTPUT_PUT_FAIL(ret == -2 ? "invalid_value" : "rejected", "mode");
     }
 
   // Before the enable, so a speaker switched on in the same request starts
@@ -801,7 +830,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
     {
       ret = player_speaker_mute_set(output_id, jparse_bool_from_obj(request, "muted"));
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "muted");
     }
 
   // A PIN with selected true is one request: the authorise, and the start it
@@ -813,7 +842,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
     {
       pin = jparse_str_from_obj(request, "pin");
       if (!pin || strlen(pin) > OUTPUTS_PIN_MAX)
-	goto error;
+	OUTPUT_PUT_FAIL("invalid_value", "pin");
 
       include_tv = -1;
       if (jparse_contains_key(request, "include_tv", json_type_boolean))
@@ -824,7 +853,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	{
 	  start_volume = jparse_int_from_obj(request, "volume");
 	  if (start_volume < 0 || start_volume > 100)
-	    goto error;
+	    OUTPUT_PUT_FAIL("invalid_value", "volume");
 	}
 
       ret = player_speaker_authorize_then_select(output_id, pin, include_tv, start_volume);
@@ -844,7 +873,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	  return jsonapi_reply_error(hreq, HTTP_CONFLICT, "busy");
 	}
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "pin");
     }
 
   if (has_selected && !pin_select)
@@ -859,7 +888,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	{
 	  start_volume = jparse_int_from_obj(request, "volume");
 	  if (start_volume < 0 || start_volume > 100)
-	    goto error; // refused before anything is started
+	    OUTPUT_PUT_FAIL("invalid_value", "volume"); // refused before anything is started
 	}
 
       // Accepted means in flight or done: the outcome, a failure or a PIN
@@ -876,22 +905,25 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	  return jsonapi_reply_error(hreq, HTTP_CONFLICT, "group_not_present");
 	}
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "selected");
     }
 
   if (mode_after_disable && jparse_contains_key(request, "mode", json_type_string))
     {
       ret = output_mode_put(request, output_id);
       if (ret < 0)
-        goto error;
+        OUTPUT_PUT_FAIL(ret == -2 ? "invalid_value" : "rejected", "mode");
     }
 
   if (!pin_select && jparse_contains_key(request, "volume", json_type_int))
     {
       volume = jparse_int_from_obj(request, "volume");
+      if (volume < 0 || volume > 100)
+	OUTPUT_PUT_FAIL("invalid_value", "volume");
+
       ret = player_volume_setabs_speaker(output_id, volume);
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "volume");
     }
 
   // A speaker that paused itself is held, and its hold ended, on the
@@ -905,14 +937,14 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	  return jsonapi_reply_error(hreq, HTTP_CONFLICT, "not_holdable");
 	}
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "hold");
     }
 
   if (!pin_select && jparse_contains_key(request, "pin", json_type_string))
     {
       pin = jparse_str_from_obj(request, "pin");
       if (pin && strlen(pin) > OUTPUTS_PIN_MAX)
-	goto error;
+	OUTPUT_PUT_FAIL("invalid_value", "pin");
       ret = pin ? player_speaker_authorize(output_id, pin) : 0;
       if (ret == -6)
 	{
@@ -920,16 +952,18 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 	  return jsonapi_reply_error(hreq, HTTP_CONFLICT, "busy");
 	}
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "pin");
 
     }
 
   if (jparse_contains_key(request, "format", json_type_string))
     {
       format = jparse_str_from_obj(request, "format");
+      if (format && media_format_from_string(format) == MEDIA_FORMAT_UNKNOWN)
+	OUTPUT_PUT_FAIL("invalid_value", "format");
       ret = format ? player_speaker_format_set(output_id, media_format_from_string(format)) : 0;
       if (ret < 0)
-	goto error;
+	OUTPUT_PUT_FAIL("rejected", "format");
     }
 
   jparse_free(request);
@@ -937,7 +971,7 @@ jsonapi_reply_outputs_put_byid(struct httpd_request *hreq)
 
  error:
   jparse_free(request);
-  return HTTP_BADREQUEST;
+  return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, err_name, err_field);
 }
 /*
  * Endpoint "/api/outputs"
@@ -974,7 +1008,7 @@ jsonapi_reply_outputs_set(struct httpd_request *hreq)
   if (!request)
     {
       DPRINTF(E_LOG, L_WEB, "Failed to parse incoming request\n");
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "invalid_body");
     }
 
   DPRINTF(E_DBG, L_WEB, "Received select-outputs post request: %s\n", json_object_to_json_string(request));
@@ -984,7 +1018,7 @@ jsonapi_reply_outputs_set(struct httpd_request *hreq)
     {
       DPRINTF(E_LOG, L_WEB, "Missing outputs in request body: %s\n", json_object_to_json_string(request));
       jparse_free(request);
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "missing_field", "outputs");
     }
 
   nspk = json_object_array_length(outputs);
@@ -1001,7 +1035,7 @@ jsonapi_reply_outputs_set(struct httpd_request *hreq)
 	  DPRINTF(E_LOG, L_WEB, "Failed to convert output id: %s\n", json_object_to_json_string(request));
 	  free(ids);
 	  jparse_free(request);
-	  return HTTP_BADREQUEST;
+	  return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "invalid_value", "outputs");
 	}
     }
 
@@ -1013,7 +1047,7 @@ jsonapi_reply_outputs_set(struct httpd_request *hreq)
 }
 
 static int
-play_item_with_id(const char *param)
+play_item_with_id(struct httpd_request *hreq, const char *param)
 {
   uint32_t item_id;
   struct db_queue_item *queue_item;
@@ -1024,7 +1058,7 @@ play_item_with_id(const char *param)
     {
       DPRINTF(E_LOG, L_WEB, "No valid item id given '%s'\n", param);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "invalid_value", "item_id");
     }
 
   queue_item = db_queue_fetch_byitemid(item_id);
@@ -1032,7 +1066,7 @@ play_item_with_id(const char *param)
     {
       DPRINTF(E_LOG, L_WEB, "No queue item with item id '%d'\n", item_id);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "unknown_item");
     }
 
   player_playback_stop();
@@ -1050,7 +1084,7 @@ play_item_with_id(const char *param)
 }
 
 static int
-play_item_at_position(const char *param)
+play_item_at_position(struct httpd_request *hreq, const char *param)
 {
   uint32_t position;
   struct db_queue_item *queue_item;
@@ -1061,7 +1095,7 @@ play_item_at_position(const char *param)
     {
       DPRINTF(E_LOG, L_WEB, "No valid position given '%s'\n", param);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "invalid_value", "position");
     }
 
   queue_item = db_queue_fetch_bypos(position, 0);
@@ -1069,7 +1103,7 @@ play_item_at_position(const char *param)
     {
       DPRINTF(E_LOG, L_WEB, "No queue item at position '%d'\n", position);
 
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "unknown_item");
     }
 
   player_playback_stop();
@@ -1094,11 +1128,11 @@ jsonapi_reply_player_play(struct httpd_request *hreq)
 
   if ((param = httpd_query_value_find(hreq->query, "item_id")))
     {
-      return play_item_with_id(param);
+      return play_item_with_id(hreq, param);
     }
   else if ((param = httpd_query_value_find(hreq->query, "position")))
     {
-      return play_item_at_position(param);
+      return play_item_at_position(hreq, param);
     }
 
   ret = player_playback_start();
@@ -1153,7 +1187,7 @@ jsonapi_reply_metadata_put(struct httpd_request *hreq)
   if (!request)
     {
       DPRINTF(E_LOG, L_WEB, "PUT /api/metadata: failed to parse JSON body\n");
-      return HTTP_BADREQUEST;
+      return jsonapi_reply_error(hreq, HTTP_BADREQUEST, "invalid_body");
     }
 
   memset(&qi, 0, sizeof(qi));

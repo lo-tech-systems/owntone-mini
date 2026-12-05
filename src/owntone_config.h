@@ -81,10 +81,6 @@ enum config_startup_actions config_startup_actions_get(void);
 // Returns 0 on success, -1 on error.
 int  config_load(const char *path);
 
-// Reload settings from the same file used by config_load().
-// Only refreshes the key/value store; does not re-derive uid/libhash.
-int  config_reload(void);
-
 void config_unload(void);
 
 // Read a string value. Returns fallback if the key is absent or null.
