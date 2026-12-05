@@ -532,14 +532,17 @@ def s17b(ctx):
 
 
 # The log of the shutdown itself is left out: which session's last lines
-# make it to the file before the logger stops differs from run to run
-@scenario("S18", [AP2, AP1], skip_log=[("restart", "restarted")])
+# make it to the file before the logger stops differs from run to run.
+# Two AirPlay 2 receivers, not one of each: the classic receiver at times
+# keeps its play lock through owntone's stop and restart and refuses the
+# sessions afterwards (a shairport-sync fault, see compose.yml)
+@scenario("S18", [AP2, AP2B], skip_log=[("restart", "restarted")])
 def s18(ctx):
     """owntone restarted (SIGTERM) with two sessions up; the receivers are
     found again and play again once the feed returns. Stop by deselect."""
     ctx.play()
     ctx.start(AP2)
-    ctx.start(AP1)
+    ctx.start(AP2B)
     ctx.sleep(2)
     ctx.mark("restart")
     ctx.capture.stop()
@@ -547,14 +550,14 @@ def s18(ctx):
     ctx.bed.restart_owntone()
     ctx.mark("restarted")
     ctx.capture.start(log_offset=offset)
-    ctx.bed.wait_listed([AP2, AP1], timeout=60, settle=3)
+    ctx.bed.wait_listed([AP2, AP2B], timeout=60, settle=3)
     ctx.snapshot("after restart")
     ctx.play()
     ctx.select(AP2)
-    ctx.select(AP1)
+    ctx.select(AP2B)
     ctx.event(AP2, "streaming", timeout=20)
-    ctx.event(AP1, "streaming", timeout=20)
+    ctx.event(AP2B, "streaming", timeout=20)
     ctx.sleep(2)
     ctx.stop(AP2)
-    ctx.stop(AP1)
+    ctx.stop(AP2B)
     ctx.end()

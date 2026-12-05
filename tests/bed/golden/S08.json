@@ -36,14 +36,12 @@
     "anchor point reached",
     "phase connected -> streaming (op none)",
     "hold: Sending SETRATEANCHORTIME (pause)",
-    "paused in place",
     "resume: Sending FLUSHBUFFERED (resume)",
     "anchor: Sending SETRATEANCHORTIME",
     "anchor accepted",
     "anchor point reached",
     "hold: Sending SETRATEANCHORTIME (pause)",
     "resume: Sending FLUSHBUFFERED (resume)",
-    "paused in place",
     "anchor: Sending SETRATEANCHORTIME",
     "anchor accepted",
     "anchor point reached",
@@ -73,6 +71,7 @@
  ],
  "checks": [],
  "counts": {
+  "ap2-paused Bed AP2 A": 2,
   "anchor rejections Bed AP2 A": "0"
  }
 }

@@ -11,7 +11,12 @@
     "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
     "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
     "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
-    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
    ],
    "log": [
     "device_start: Sending GET /info",
@@ -43,7 +48,28 @@
     "no response to GET /info",
     "phase connecting -> failed (op start)",
     "removing AirPlay 2 device",
-    "adding device (password 0)"
+    "adding device (password 0)",
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "device_start: Sending pair setup 2",
+    "pair_success: Sending SETUP (session)",
+    "pair_success: Sending RECORD",
+    "pair_success: Sending SETPEERS",
+    "pair_success: Sending POST /command",
+    "pair_success: Sending POST /command (full)",
+    "pair_success: Sending SETUP (stream)",
+    "setting up session [AirPlay 2, intended buffered]",
+    "pair_success: Sending POST /audioMode",
+    "pair_success: Sending SET_PARAMETER (volume)",
+    "phase connecting -> connected (op start)",
+    "anchor: Sending SETRATEANCHORTIME",
+    "anchor accepted",
+    "anchor point reached",
+    "phase connected -> streaming (op none)",
+    "stopping with a TEARDOWN",
+    "stop: Sending TEARDOWN",
+    "phase stopping -> stopped (op stop)"
    ],
    "proxy": []
   }
