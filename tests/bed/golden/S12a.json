@@ -1,0 +1,45 @@
+{
+ "scenario": "S12a",
+ "outcome": "ok",
+ "devices": {
+  "Bed AP2 F": {
+   "events": [
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+   ],
+   "log": [
+    "device_start: Sending GET /info",
+    "no response to GET /info",
+    "phase connecting -> failed (op start)",
+    "retrying (1/2)",
+    "device_start: Sending GET /info",
+    "no response to GET /info",
+    "phase connecting -> failed (op start)",
+    "retrying (2/2)",
+    "device_start: Sending GET /info",
+    "no response to GET /info",
+    "phase connecting -> failed (op start)"
+   ],
+   "proxy": []
+  }
+ },
+ "global": [
+  "autostarting pipe"
+ ],
+ "snapshots": [
+  {
+   "label": "failed",
+   "rows": {
+    "Bed AP2 F": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False"
+   }
+  }
+ ],
+ "checks": [],
+ "counts": {
+  "anchor rejections Bed AP2 F": "0"
+ }
+}

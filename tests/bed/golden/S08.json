@@ -1,0 +1,78 @@
+{
+ "scenario": "S08",
+ "outcome": "ok",
+ "devices": {
+  "Bed AP2 A": {
+   "events": [
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=True holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+   ],
+   "log": [
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "device_start: Sending pair setup 2",
+    "pair_success: Sending SETUP (session)",
+    "pair_success: Sending RECORD",
+    "pair_success: Sending SETPEERS",
+    "pair_success: Sending POST /command",
+    "pair_success: Sending POST /command (full)",
+    "pair_success: Sending SETUP (stream)",
+    "setting up session [AirPlay 2, intended buffered]",
+    "pair_success: Sending POST /audioMode",
+    "pair_success: Sending SET_PARAMETER (volume)",
+    "phase connecting -> connected (op start)",
+    "anchor: Sending SETRATEANCHORTIME",
+    "anchor accepted",
+    "anchor point reached",
+    "phase connected -> streaming (op none)",
+    "hold: Sending SETRATEANCHORTIME (pause)",
+    "paused in place",
+    "resume: Sending FLUSHBUFFERED (resume)",
+    "anchor: Sending SETRATEANCHORTIME",
+    "anchor accepted",
+    "anchor point reached",
+    "hold: Sending SETRATEANCHORTIME (pause)",
+    "resume: Sending FLUSHBUFFERED (resume)",
+    "paused in place",
+    "anchor: Sending SETRATEANCHORTIME",
+    "anchor accepted",
+    "anchor point reached",
+    "stopping with a TEARDOWN",
+    "stop: Sending TEARDOWN",
+    "phase stopping -> stopped (op stop)"
+   ],
+   "proxy": []
+  }
+ },
+ "global": [
+  "autostarting pipe"
+ ],
+ "snapshots": [
+  {
+   "label": "held",
+   "rows": {
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True"
+   }
+  },
+  {
+   "label": "held again",
+   "rows": {
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=True session.holdable=True"
+   }
+  }
+ ],
+ "checks": [],
+ "counts": {
+  "anchor rejections Bed AP2 A": "0"
+ }
+}

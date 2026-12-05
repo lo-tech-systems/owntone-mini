@@ -1,0 +1,70 @@
+{
+ "scenario": "S17b",
+ "outcome": "ok",
+ "devices": {
+  "Bed AP2 B": {
+   "events": [
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/lost selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/unreachable selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "failed/unreachable member=failed/unreachable selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+   ],
+   "log": [
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "device_start: Sending pair setup 2",
+    "pair_success: Sending SETUP (session)",
+    "pair_success: Sending RECORD",
+    "pair_success: Sending SETPEERS",
+    "pair_success: Sending POST /command",
+    "pair_success: Sending POST /command (full)",
+    "pair_success: Sending SETUP (stream)",
+    "setting up session [AirPlay 2, intended buffered]",
+    "pair_success: Sending POST /audioMode",
+    "pair_success: Sending SET_PARAMETER (volume)",
+    "phase connecting -> connected (op start)",
+    "anchor: Sending SETRATEANCHORTIME",
+    "anchor accepted",
+    "anchor point reached",
+    "phase connected -> streaming (op none)",
+    "closed RTSP connection",
+    "phase streaming -> failed (op none)",
+    "retrying (1/2)",
+    "device_start: Sending GET /info",
+    "no response to GET /info",
+    "phase connecting -> failed (op start)",
+    "retrying (2/2)",
+    "device_start: Sending GET /info",
+    "no response to GET /info",
+    "phase connecting -> failed (op start)"
+   ],
+   "proxy": []
+  }
+ },
+ "global": [
+  "autostarting pipe"
+ ],
+ "snapshots": [
+  {
+   "label": "killed",
+   "rows": {
+    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False"
+   }
+  },
+  {
+   "label": "back",
+   "rows": {
+    "Bed AP2 B": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=unreachable session.held=False session.holdable=False"
+   }
+  }
+ ],
+ "checks": [],
+ "counts": {
+  "anchor rejections Bed AP2 B": "0"
+ }
+}

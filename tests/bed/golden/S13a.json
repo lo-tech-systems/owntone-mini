@@ -1,0 +1,61 @@
+{
+ "scenario": "S13a",
+ "outcome": "ok",
+ "devices": {
+  "Bed AP2 F": {
+   "events": [
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/timeout selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=failed/timeout selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "failed/timeout member=failed/timeout selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+   ],
+   "log": [
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "no response to pair setup 1",
+    "phase connecting -> failed (op start)",
+    "retrying (1/2)",
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "no response to pair setup 1",
+    "phase connecting -> failed (op start)",
+    "retrying (2/2)",
+    "device_start: Sending GET /info",
+    "stream mode: buffered, advertised (kind 3, format 21, PTP timing)",
+    "device_start: Sending pair setup 1",
+    "no response to pair setup 1",
+    "phase connecting -> failed (op start)"
+   ],
+   "proxy": [
+    "conn1 GET /info passed",
+    "conn1 blackhole",
+    "conn1 closed",
+    "conn2 GET /info passed",
+    "conn2 blackhole",
+    "conn2 closed",
+    "conn3 GET /info passed",
+    "conn3 blackhole",
+    "conn3 closed"
+   ]
+  }
+ },
+ "global": [
+  "autostarting pipe"
+ ],
+ "snapshots": [
+  {
+   "label": "failed",
+   "rows": {
+    "Bed AP2 F": "type=AirPlay 2 mode=auto selected=False volume=50 muted=False members_missing=0 session.state=failed session.failure=timeout session.held=False session.holdable=False"
+   }
+  }
+ ],
+ "checks": [],
+ "counts": {
+  "anchor rejections Bed AP2 F": "0"
+ }
+}

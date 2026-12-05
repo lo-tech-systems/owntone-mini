@@ -1,0 +1,53 @@
+{
+ "scenario": "S04",
+ "outcome": "ok",
+ "devices": {
+  "Bed AP1 PW": {
+   "events": [
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0",
+    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "password/pin_required member=password/pin_required selected=False held=False holdable=False muted=False volume=50 pin=True missing=0",
+    "stopped/none member=stopped/pin_required selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connecting/none selected=True held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
+    "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
+   ],
+   "log": [
+    "device_start: Sending OPTIONS",
+    "startup_options: Sending OPTIONS",
+    "authentication required, no password",
+    "phase connecting -> password (op start)",
+    "adding device (password 1)",
+    "device_start: Sending OPTIONS",
+    "startup_options: Sending OPTIONS",
+    "bad password",
+    "phase connecting -> password (op start)",
+    "adding device (password 1)",
+    "device_start: Sending OPTIONS",
+    "startup_options: Sending OPTIONS",
+    "startup_options: Sending ANNOUNCE",
+    "setting up session [AirPlay 1 / RAOP]",
+    "startup_announce: Sending SETUP",
+    "startup_setup: Sending RECORD",
+    "volume_internal: Sending SET_PARAMETER",
+    "phase connecting -> connected (op start)",
+    "phase connected -> streaming (op none)",
+    "device_stop: Sending TEARDOWN",
+    "phase stopping -> stopped (op stop)"
+   ],
+   "proxy": []
+  }
+ },
+ "global": [
+  "autostarting pipe"
+ ],
+ "snapshots": [],
+ "checks": [],
+ "counts": {
+  "anchor rejections Bed AP1 PW": "0"
+ }
+}
