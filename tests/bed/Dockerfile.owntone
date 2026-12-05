@@ -1,0 +1,36 @@
+# owntone-mini built from this source tree, for the test bed. The build
+# dependencies are the installer's (autostream installer/lib/owntone.sh); avahi
+# and dbus run inside the container so owntone-mini sees only the bed's
+# receivers. CFLAGS is a build argument so the same image builds plain (-Ofast,
+# as shipped) or with coverage (--coverage -O0).
+FROM debian:trixie
+
+ARG CFLAGS="-Ofast"
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential autotools-dev autoconf automake libtool libtool-bin \
+      gettext gawk gperf bison flex pkg-config \
+      libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libavutil-dev \
+      libgcrypt20-dev libavahi-client-dev zlib1g-dev \
+      libevent-dev libplist-dev libsodium-dev libjson-c-dev \
+      libcurl4-openssl-dev uuid-dev \
+      avahi-daemon dbus python3 procps iproute2 lcov \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY . /src
+WORKDIR /src
+RUN autoreconf -i \
+    && ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+         CFLAGS="${CFLAGS}" CXXFLAGS="${CFLAGS}" LDFLAGS="$(case "${CFLAGS}" in *--coverage*) echo --coverage;; esac)" \
+    && make -j4 \
+    && make install
+
+RUN (id owntone >/dev/null 2>&1 || useradd --system --no-create-home owntone) \
+    && mkdir -p /run/owntone-mini /run/autostream-pipes /var/log \
+    && sed -i 's/^#\?enable-dbus=.*/enable-dbus=yes/; s/^#\?use-ipv6=.*/use-ipv6=no/' /etc/avahi/avahi-daemon.conf
+
+COPY tests/bed/owntone-settings.json /etc/owntone-settings.json
+COPY tests/bed/owntone-start.sh /usr/local/bin/owntone-start.sh
+RUN chmod 755 /usr/local/bin/owntone-start.sh
+
+CMD ["/usr/local/bin/owntone-start.sh"]
