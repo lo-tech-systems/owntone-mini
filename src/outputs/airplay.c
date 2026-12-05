@@ -67,6 +67,7 @@
 #include "airplay_buffered.h"
 #include "airplay_anchor.h"
 #include "airplay_common.h"
+#include "airplay_limits.h"
 #include "airplay_encoder.h"
 #include "airplay_crypto.h"
 #include "airplay_mrp.h"
@@ -114,25 +115,6 @@
 // How many RTP packets to buffer for retransmission
 #define AIRPLAY_PACKET_BUFFER_SIZE    1000
 
-// Buffered AirPlay 2 (type 103) format ids. These are the bufferStream
-// capability ids a receiver advertises in /info and the per-packet format
-// selector negotiated in SETUP(stream); the AAC-LC stereo id is also the
-// universal baseline every AirPlay 2 receiver is expected to accept over the
-// buffered transport.
-#define AIRPLAY_FORMAT_ID_AAC_STEREO        23
-// AAC-LC 44.1kHz stereo. A lower-priority alternative to format 23, used
-// only when a receiver advertises it (and not 23); the pipe is nominally
-// 48kHz, so this is the resampling fallback path for 44.1kHz-only
-// receivers, not a no-resample case.
-#define AIRPLAY_FORMAT_ID_AAC44K_STEREO     22
-// ALAC 48kHz/24-bit stereo, for lossless sources. The bufferStream capability
-// list encodes each format id as a bit position (format id N is bit N of the
-// mask), the same convention SETUP(stream)'s audioFormat field uses.
-#define AIRPLAY_FORMAT_ID_ALAC48K_24_STEREO 21
-// AAC-LC 48kHz 5.1. Used for both surround buffered kinds (static pan and
-// decode upmix) - they share a format id because the receiver only cares
-// about the stream layout, not how the sender chose to fill the channels.
-#define AIRPLAY_FORMAT_ID_AAC_51            39
 #define AIRPLAY_BUFFERED_SPF                 1024
 // Samples per frame for the ALAC 48k/24 profile. ALAC decoders are
 // initialised from a magic cookie carrying frameLength=352 - the classic ALAC
@@ -5649,6 +5631,7 @@ response_handler_setup_stream(struct evrtsp_request *req, struct airplay_session
   uint64_t uintval;
   int flags;
   int sndbuf;
+  unsigned rate;
   int ret;
 
   DPRINTF(E_INFO, L_AIRPLAY, "Setting up AirPlay session %u to %s [transport: AirPlay 2, intended: %s]\n",
@@ -5743,6 +5726,13 @@ response_handler_setup_stream(struct evrtsp_request *req, struct airplay_session
 	  DPRINTF(E_LOG, L_AIRPLAY, "Could not start the data connection to '%s'\n", session->devname);
 	  goto error;
 	}
+
+      // What the stream may hold: a backlog of two leads at the format's rate,
+      // and about a quarter of a second unsent in the kernel
+      rate = airplay_format_bytes_per_ms(session->buffered_format_id);
+      airplay_buffered_limits_set(session->buffered,
+                                  airplay_backlog_cap_bytes((uint32_t)outputs_buffer_duration_ms_get(), rate),
+                                  airplay_notsent_lowat(rate));
 
       session->state = AIRPLAY_STATE_SETUP;
 

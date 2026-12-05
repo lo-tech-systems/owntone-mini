@@ -42,6 +42,13 @@ typedef void (*airplay_buffered_connect_cb)(void *arg, bool connected);
 int
 airplay_buffered_start(struct airplay_buffered_stream **bs, struct event_base *evbase, const char *name, const char *address, unsigned short data_port, const uint8_t *shk, size_t shk_len, uint32_t format_id, airplay_buffered_connect_cb connect_cb, void *connect_cb_arg);
 
+// Sets what the stream may hold: the backlog cap_bytes it may queue before it
+// is failed, and the unsent bytes the kernel may hold on the socket
+// (TCP_NOTSENT_LOWAT), so the rest of a backlog stays in the queue where its
+// age is measured. Called once, right after a successful start
+void
+airplay_buffered_limits_set(struct airplay_buffered_stream *bs, size_t cap_bytes, int notsent_lowat);
+
 // Frames, encrypts and queues one AAC frame for asynchronous transmission.
 // Never blocks the calling thread. Returns 0 on success, -1 if the stream
 // has failed or its connection is not up (caller should treat this as a

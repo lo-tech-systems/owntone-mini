@@ -42,6 +42,7 @@
 #include <gcrypt.h>
 
 #include "airplay_buffered.h"
+#include "airplay_limits.h"
 #include "queue_age.h"
 #include "airplay_crypto.h"
 #include "misc.h"
@@ -66,17 +67,6 @@
 // total_len is a uint16, so a single frame's ciphertext+tag can be at most
 // this many bytes
 #define AIRPLAY_BUFFERED_MAX_PAYLOAD (UINT16_MAX - 2 - AIRPLAY_BUFFERED_HEADER_LEN - AIRPLAY_BUFFERED_TAG_LEN - AIRPLAY_BUFFERED_NONCE_CLEAR_LEN)
-
-// Safety cap on the per-session send backlog (bs->outbuf). In healthy
-// operation outbuf drains to the receiver as fast as it is filled and stays
-// near-empty; a receiver that keeps its TCP connection open but stops reading
-// (e.g. a grouped HomePod once its Apple TV leader takes over the group) would
-// otherwise make outbuf grow at the full stream rate without bound and exhaust
-// memory on a low-RAM host. When the backlog exceeds this cap the session is
-// failed so the caller tears it down. Sized well above any legitimate
-// start-of-stream buffer-fill burst (a few seconds even at the highest
-// buffered bitrate, ALAC24 ~290 KB/s, is well under 1 MiB).
-#define AIRPLAY_BUFFERED_MAX_QUEUE_BYTES (8 * 1024 * 1024)
 
 // The stream's connection, from the moment the connect is started. Writes are
 // only accepted while it is up; a failure anywhere (connect, write, backlog)
@@ -106,6 +96,10 @@ struct airplay_buffered_stream
   // queued byte has waited. Read by the log lines only
   uint64_t queued_total;
   struct queue_age age;
+
+  // The backlog this stream may hold before it is failed, see
+  // airplay_buffered_limits_set()
+  size_t cap_bytes;
 
   enum airplay_buffered_link link;
   uint64_t connect_start_ms;
@@ -337,6 +331,7 @@ airplay_buffered_start(struct airplay_buffered_stream **bs, struct event_base *e
   stream->fd = fd;
   stream->format_id = format_id;
   stream->link = AIRPLAY_BUFFERED_LINK_CONNECTING;
+  stream->cap_bytes = AIRPLAY_BACKLOG_CAP_FLOOR;
   stream->connect_start_ms = monotonic_ms();
   queue_age_init(&stream->age);
   stream->connect_cb = connect_cb;
@@ -399,6 +394,21 @@ airplay_buffered_start(struct airplay_buffered_stream **bs, struct event_base *e
   return -1;
 }
 
+void
+airplay_buffered_limits_set(struct airplay_buffered_stream *bs, size_t cap_bytes, int notsent_lowat)
+{
+  bs->cap_bytes = cap_bytes > AIRPLAY_BACKLOG_CAP_FLOOR ? cap_bytes : AIRPLAY_BACKLOG_CAP_FLOOR;
+
+#ifdef TCP_NOTSENT_LOWAT
+  if (setsockopt(bs->fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &notsent_lowat, sizeof(notsent_lowat)) < 0)
+    DPRINTF(E_DBG, L_AIRPLAY, "Could not set TCP_NOTSENT_LOWAT on the buffered data socket to '%s': %s\n", bs->name, strerror(errno));
+  else
+    DPRINTF(E_DBG, L_AIRPLAY, "Buffered data socket to '%s' keeps at most %d unsent bytes in the kernel, backlog cap %zu bytes\n", bs->name, notsent_lowat, bs->cap_bytes);
+#else
+  (void)notsent_lowat;
+#endif
+}
+
 int
 airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame, size_t len, uint32_t seqnum, uint32_t rtptime, bool marker)
 {
@@ -408,17 +418,18 @@ airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame,
   if (!bs || bs->link != AIRPLAY_BUFFERED_LINK_UP)
     return -1;
 
-  // Receiver has stopped draining the socket and the backlog has run away:
-  // fail the session rather than let it consume unbounded memory. The caller
-  // sees the -1 and tears the session down (deferred_session_failure).
-  if (evbuffer_get_length(bs->outbuf) > AIRPLAY_BUFFERED_MAX_QUEUE_BYTES)
+  // Receiver has stopped draining the socket and the backlog has reached two
+  // leads of audio: fail the session rather than hold audio that would arrive
+  // late. The caller sees the -1 and tears the session down
+  // (deferred_session_failure).
+  if (evbuffer_get_length(bs->outbuf) > bs->cap_bytes)
     {
       char diag[160];
 
       // Read while the link is still up, so the socket can be asked
       airplay_buffered_describe(bs, diag, sizeof(diag));
-      DPRINTF(E_LOG, L_AIRPLAY, "AirPlay buffered send backlog %zu bytes exceeds cap %d; receiver not draining, failing session (%s)\n",
-	      evbuffer_get_length(bs->outbuf), AIRPLAY_BUFFERED_MAX_QUEUE_BYTES, diag);
+      DPRINTF(E_LOG, L_AIRPLAY, "AirPlay buffered send backlog to '%s' is %zu bytes, over its cap of %zu; receiver not draining, failing session (%s)\n",
+	      bs->name, evbuffer_get_length(bs->outbuf), bs->cap_bytes, diag);
       bs->link = AIRPLAY_BUFFERED_LINK_DOWN;
       return -1;
     }

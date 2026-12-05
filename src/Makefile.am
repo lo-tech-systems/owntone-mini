@@ -62,7 +62,7 @@ owntone_SOURCES = main.c \
 	outputs/airplay_anchor.c outputs/airplay_anchor.h \
 	outputs/airplay_encoder.c outputs/airplay_encoder.h \
 	outputs/airplay_crypto.c outputs/airplay_crypto.h \
-	outputs/airplay_common.h \
+	outputs/airplay_common.h outputs/airplay_limits.h \
 	evrtsp/rtsp.c evrtsp/evrtsp.h evrtsp/rtsp-internal.h evrtsp/log.h \
 	evthr.c evthr.h \
 	listener.c listener.h \
@@ -81,10 +81,11 @@ owntone_SOURCES = main.c \
 	ptpd.c ptpd.h \
 	outputs/plist_wrap.h
 
-TESTS = airplay_anchor_test output_failure_test output_phase_test queue_age_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test
+TESTS = airplay_anchor_test airplay_limits_test output_failure_test output_phase_test queue_age_test outputs_callbacks_test airplay_remote_level_test evchan_proto_test level_rules_test tv_proxy_mode_test speakers_summary_test upnp_parse_test upnp_sub_test worker_test
 # upnp_http_check is run by hand against tools/upnp_fake_renderer.py
 check_PROGRAMS = $(TESTS) upnp_http_check
 airplay_anchor_test_SOURCES = outputs/tests/airplay_anchor_test.c outputs/airplay_anchor.c outputs/airplay_anchor.h
+airplay_limits_test_SOURCES = outputs/tests/airplay_limits_test.c outputs/airplay_limits.h outputs/airplay_common.h
 airplay_remote_level_test_SOURCES = outputs/tests/airplay_remote_level_test.c outputs/airplay_remote_level.h
 airplay_remote_level_test_LDADD = -lm
 evchan_proto_test_SOURCES = outputs/tests/evchan_proto_test.c evchan_proto.c evchan_proto.h
