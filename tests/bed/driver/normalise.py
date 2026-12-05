@@ -114,12 +114,12 @@ def fingerprint(records, scenario, whitelist):
     skipping_until = None
     for record in records:
         src = record.get("src")
-        if src == "mark":
-            if skipping_until is None and record.get("name") in skip_ends:
-                skipping_until = skip_ends[record["name"]]
-            elif record.get("name") == skipping_until:
-                skipping_until = None
+        if src == "mark" and skipping_until is None and record.get("name") in skip_ends:
+            skipping_until = re.compile(skip_ends[record["name"]])
         if src == "log" and skipping_until is not None:
+            parts = log_message(record)
+            if parts and skipping_until.search(parts[2]):
+                skipping_until = None
             continue
         if is_output_event(record):
             name = event_device(record)

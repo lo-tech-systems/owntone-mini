@@ -536,7 +536,7 @@ def s17b(ctx):
 # Two AirPlay 2 receivers, not one of each: the classic receiver at times
 # keeps its play lock through owntone's stop and restart and refuses the
 # sessions afterwards (a shairport-sync fault, see compose.yml)
-@scenario("S18", [AP2, AP2B], skip_log=[("restart", "restarted")])
+@scenario("S18", [AP2, AP2B], skip_log=[("restart", r" version \S+ taking off$")])
 def s18(ctx):
     """owntone restarted (SIGTERM) with two sessions up; the receivers are
     found again and play again once the feed returns. Stop by deselect."""
