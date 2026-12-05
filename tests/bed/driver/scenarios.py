@@ -191,6 +191,13 @@ def s07a(ctx):
     ctx.quiet(AP2, 1.0)
 
 
+S07B_FLAKY = {
+    "a": None,
+    "b": ("owntone: once the flush is given up the AirPlay 1 speaker is retried in some runs "
+          "(three failed attempts while the stall lasts) and left failed/lost in others"),
+}
+
+
 def s07b(side):
     name = F[side]
 
@@ -218,7 +225,7 @@ def s07b(side):
 
 
 for _side in "ab":
-    scenario("S07b" + _side, [F[_side]], timing=[
+    scenario("S07b" + _side, [F[_side]], flaky=S07B_FLAKY[_side], timing=[
         Mark("flush sent to failed", ("log", r"^\w+: Sending FLUSH\w* to %s" % q(F[_side])),
              ("event", F[_side], "failed"), 3.5, 4.8),
     ])(s07b(_side))
@@ -469,15 +476,18 @@ def gone_marks(name):
 
 @scenario("S17a", [AP2B], timing=gone_marks(AP2B))
 def s17a(ctx):
-    """The receiver's container is stopped while streaming (an mDNS goodbye),
-    the device removed after the short grace period the bed configures,
-    then started again and listed again. Stop by deselect."""
+    """The receiver's container is stopped while streaming (docker stop), the
+    device removed once owntone's mDNS view has lost it and the short grace
+    period the bed configures has passed, then started again and listed
+    again. Stop by deselect."""
     ctx.play()
     ctx.start(AP2B)
     ctx.sleep(2)
     ctx.mark("receiver stop")
     ctx.receiver(AP2B, "stop")
-    ctx.log(r"^Removing .* device %s" % q(AP2B), timeout=30)
+    # The removal has come 20 to 40 s after the stop, not just the grace
+    # period after it: it waits on avahi dropping the receiver first
+    ctx.log(r"^Removing .* device %s" % q(AP2B), timeout=90)
     ctx.quiet(AP2B, 2.0)
     ctx.snapshot("removed")
     ctx.mark("receiver start")
