@@ -1,0 +1,25 @@
+# The code metrics image: the bed's owntone-mini build (the same compiler and
+# the configured tree in /src) plus pinned analysis tools. Built and run by
+# metrics.sh.
+ARG BASE=owntone-bed:plain
+FROM ${BASE}
+
+ARG LIZARD_VERSION=1.17.10
+ARG PMD_VERSION=7.7.0
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      cppcheck default-jre-headless unzip curl ca-certificates python3-venv binutils \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/lizard \
+    && /opt/lizard/bin/pip install --no-cache-dir "lizard==${LIZARD_VERSION}"
+
+RUN curl -fsSL -o /tmp/pmd.zip \
+      "https://github.com/pmd/pmd/releases/download/pmd_releases%2F${PMD_VERSION}/pmd-dist-${PMD_VERSION}-bin.zip" \
+    && sha256sum /tmp/pmd.zip > /opt/pmd.sha256 \
+    && unzip -q /tmp/pmd.zip -d /opt \
+    && mv "/opt/pmd-bin-${PMD_VERSION}" /opt/pmd \
+    && rm /tmp/pmd.zip
+
+ENV LIZARD_VERSION=${LIZARD_VERSION} PMD_VERSION=${PMD_VERSION}
+COPY tests/bed/metrics/collect.py /metrics/collect.py
