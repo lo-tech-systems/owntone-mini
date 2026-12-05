@@ -28,7 +28,8 @@
 // may be rejected and retried, and while it is unanswered the session may hold
 // the shared write head. This file holds the states, the events and the
 // transition rules with no dependency on the session, the event loop or the
-// logger, so that the rules can be checked by a plain program.
+// logger, so that the rules can be checked by a plain program. A rejected
+// anchor is retried for as long as a time budget from its first send allows.
 
 enum airplay_anchor_state
 {
@@ -45,7 +46,7 @@ enum airplay_anchor_event
   ANCHOR_EV_HELD,      // a write tick found the anchor not yet due (reason in the context)
   ANCHOR_EV_SENT,      // the request was built; it is written as soon as the builder returns
   ANCHOR_EV_ACCEPTED,  // RTSP 200 and in-band status 0
-  ANCHOR_EV_REJECTED,  // anything else answered (the retry budget is in the context)
+  ANCHOR_EV_REJECTED,  // anything else answered (the time budget is in the context)
   ANCHOR_EV_FLUSH,     // FLUSHBUFFERED or FLUSHBUFFERED (offset) answered
 };
 
@@ -59,7 +60,8 @@ enum airplay_anchor_hold_reason
 // What the caller knows that the transition depends on
 struct airplay_anchor_ctx
 {
-  int retries_left;                              // current budget, for REJECTED
+  uint64_t first_sent_ms;                        // when this anchor was first sent; 0 for none open (REJECTED, SENT)
+  uint64_t now_ms;                               // the clock (REJECTED, SENT)
   enum airplay_anchor_hold_reason hold_reason;   // current qualifier, for HELD
   enum airplay_anchor_hold_reason held_for;      // this tick's reason, for HELD
 };
@@ -77,17 +79,19 @@ struct airplay_anchor_result
 {
   enum airplay_anchor_state state;               // the new state (the old one if illegal)
   unsigned actions;                              // ANCHOR_ACT_* bits (0 if illegal)
-  int retries_left;                              // the new budget
+  uint64_t first_sent_ms;                        // set on the first SENT, kept over retries, 0 after ACCEPTED, FLUSH, ATTACH, ABORT
+  uint64_t budget_left_ms;                       // budget_ms less the time since first_sent_ms; 0 when none is open
   enum airplay_anchor_hold_reason hold_reason;   // the new qualifier
 };
 
 // Returns 0 and fills out for a legal transition; returns -1 for an illegal
-// one, with out->state == from, out->actions == 0 and the context's budget and
-// reason unchanged. retries_max is the budget a new anchor starts with.
+// one, with out->state == from, out->actions == 0 and the context's anchor
+// start and reason unchanged. budget_ms is how long after its first send a
+// rejected anchor may still be retried.
 int
 airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_event ev,
-			  const struct airplay_anchor_ctx *ctx, int retries_max,
-			  struct airplay_anchor_result *out);
+                          const struct airplay_anchor_ctx *ctx, uint64_t budget_ms,
+                          struct airplay_anchor_result *out);
 
 // What the caller knows about a buffered session that has not yet sent its
 // anchor, for deciding whether the anchor is due

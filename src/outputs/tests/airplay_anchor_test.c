@@ -34,7 +34,7 @@
 
 #include "../airplay_anchor.h"
 
-#define RETRIES_MAX 12
+#define BUDGET_MS 15000
 
 static int cases_run;
 static int cases_failed;
@@ -80,13 +80,14 @@ struct tcase
   const char *name;
   enum airplay_anchor_state from;
   enum airplay_anchor_event ev;
-  int ctx_retries;
+  uint64_t ctx_first, ctx_now;
   enum airplay_anchor_hold_reason ctx_reason;
   enum airplay_anchor_hold_reason ctx_held_for;
   int rc;
   enum airplay_anchor_state to;
   unsigned actions;
-  int retries;
+  uint64_t first;
+  uint64_t left;
   enum airplay_anchor_hold_reason reason;
 };
 
@@ -97,46 +98,48 @@ struct tcase
 
 static const struct tcase tcases[] =
 {
-  // name, from, event, ctx budget, ctx reason, ctx held_for, rc, to, actions, budget, reason
-  { "t01_none_attach",                         ANCHOR_NONE,       ANCHOR_EV_ATTACH,   12, NONE_R, NONE_R, 0, ANCHOR_PENDING,    0,                                                   12, NONE_R },
-  { "t02_none_held",                           ANCHOR_NONE,       ANCHOR_EV_HELD,     12, NONE_R, OWN_R,  -1, ANCHOR_NONE,      0,                                                   12, NONE_R },
-  { "t03_none_sent",                           ANCHOR_NONE,       ANCHOR_EV_SENT,     12, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   12, NONE_R },
-  { "t04_none_accepted",                       ANCHOR_NONE,       ANCHOR_EV_ACCEPTED, 12, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   12, NONE_R },
-  { "t05_none_rejected",                       ANCHOR_NONE,       ANCHOR_EV_REJECTED, 12, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   12, NONE_R },
-  { "t06_none_flush",                          ANCHOR_NONE,       ANCHOR_EV_FLUSH,    12, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   12, NONE_R },
+  // name, from, event, ctx first_sent, ctx now, ctx reason, ctx held_for, rc, to, actions, first_sent, budget_left, reason
+  { "t01_none_attach",                         ANCHOR_NONE,       ANCHOR_EV_ATTACH,   0, 1000, NONE_R, NONE_R, 0, ANCHOR_PENDING,    0,                                                   0, 0, NONE_R },
+  { "t02_none_held",                           ANCHOR_NONE,       ANCHOR_EV_HELD,     0, 1000, NONE_R, OWN_R,  -1, ANCHOR_NONE,      0,                                                   0, 0, NONE_R },
+  { "t03_none_sent",                           ANCHOR_NONE,       ANCHOR_EV_SENT,     0, 1000, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   0, 0, NONE_R },
+  { "t04_none_accepted",                       ANCHOR_NONE,       ANCHOR_EV_ACCEPTED, 0, 1000, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   0, 0, NONE_R },
+  { "t05_none_rejected",                       ANCHOR_NONE,       ANCHOR_EV_REJECTED, 0, 1000, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   0, 0, NONE_R },
+  { "t06_none_flush",                          ANCHOR_NONE,       ANCHOR_EV_FLUSH,    0, 1000, NONE_R, NONE_R, -1, ANCHOR_NONE,      0,                                                   0, 0, NONE_R },
 
-  { "t07_pending_attach",                      ANCHOR_PENDING,    ANCHOR_EV_ATTACH,   12, NONE_R, NONE_R, -1, ANCHOR_PENDING,   0,                                                   12, NONE_R },
-  { "t08_pending_held_sibling",                ANCHOR_PENDING,    ANCHOR_EV_HELD,     12, NONE_R, SIB_R,  0, ANCHOR_PENDING,    0,                                                   12, SIB_R  },
-  { "t08x_pending_held_no_reason",             ANCHOR_PENDING,    ANCHOR_EV_HELD,     12, NONE_R, NONE_R, -1, ANCHOR_PENDING,   0,                                                   12, NONE_R },
-  { "t09_pending_held_own_age_from_none",      ANCHOR_PENDING,    ANCHOR_EV_HELD,     12, NONE_R, OWN_R,  0, ANCHOR_PENDING,    0,                                                   12, OWN_R  },
-  { "t10_pending_held_own_age_keeps_sibling",  ANCHOR_PENDING,    ANCHOR_EV_HELD,     12, SIB_R,  OWN_R,  0, ANCHOR_PENDING,    0,                                                   12, SIB_R  },
-  { "t11_pending_sent",                        ANCHOR_PENDING,    ANCHOR_EV_SENT,     12, OWN_R,  NONE_R, 0, ANCHOR_IN_FLIGHT,  ANCHOR_ACT_MARK_SENT,                                12, NONE_R },
-  { "t12_pending_accepted_ignored",            ANCHOR_PENDING,    ANCHOR_EV_ACCEPTED, 5,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    ANCHOR_ACT_IGNORED,                                  5,  NONE_R },
-  { "t13_pending_rejected_ignored",            ANCHOR_PENDING,    ANCHOR_EV_REJECTED, 5,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    ANCHOR_ACT_IGNORED,                                  5,  NONE_R },
-  { "t14_pending_flush",                       ANCHOR_PENDING,    ANCHOR_EV_FLUSH,    5,  SIB_R,  NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             5,  NONE_R },
+  { "t07_pending_attach",                      ANCHOR_PENDING,    ANCHOR_EV_ATTACH,   0, 1000, NONE_R, NONE_R, -1, ANCHOR_PENDING,   0,                                                   0, 0, NONE_R },
+  { "t08_pending_held_sibling",                ANCHOR_PENDING,    ANCHOR_EV_HELD,     0, 1000, NONE_R, SIB_R,  0, ANCHOR_PENDING,    0,  0, 0, SIB_R },
+  { "t08x_pending_held_no_reason",             ANCHOR_PENDING,    ANCHOR_EV_HELD,     0, 1000, NONE_R, NONE_R, -1, ANCHOR_PENDING,   0,                                                   0, 0, NONE_R },
+  { "t09_pending_held_own_age_from_none",      ANCHOR_PENDING,    ANCHOR_EV_HELD,     0, 1000, NONE_R, OWN_R,  0, ANCHOR_PENDING,    0,  0, 0, OWN_R },
+  { "t10_pending_held_own_age_keeps_sibling",  ANCHOR_PENDING,    ANCHOR_EV_HELD,     0, 1000, SIB_R,  OWN_R,  0, ANCHOR_PENDING,    0,  0, 0, SIB_R },
+  { "t11_pending_sent",                        ANCHOR_PENDING,    ANCHOR_EV_SENT,     0, 1000, OWN_R,  NONE_R, 0, ANCHOR_IN_FLIGHT,  ANCHOR_ACT_MARK_SENT,                                1000, 15000, NONE_R },
+  { "t11b_pending_sent_keeps_first",           ANCHOR_PENDING,    ANCHOR_EV_SENT,     400, 1000, OWN_R,  NONE_R, 0, ANCHOR_IN_FLIGHT,  ANCHOR_ACT_MARK_SENT,                                400, 14400, NONE_R },
+  { "t12_pending_accepted_ignored",            ANCHOR_PENDING,    ANCHOR_EV_ACCEPTED, 0, 1000,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    ANCHOR_ACT_IGNORED,                                  0, 0,  NONE_R },
+  { "t13_pending_rejected_ignored",            ANCHOR_PENDING,    ANCHOR_EV_REJECTED, 0, 1000,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    ANCHOR_ACT_IGNORED,                                  0, 0,  NONE_R },
+  { "t14_pending_flush",                       ANCHOR_PENDING,    ANCHOR_EV_FLUSH,    700, 1000,  SIB_R,  NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             0, 0,  NONE_R },
 
-  { "t15_in_flight_attach",                    ANCHOR_IN_FLIGHT,  ANCHOR_EV_ATTACH,   12, NONE_R, NONE_R, -1, ANCHOR_IN_FLIGHT, 0,                                                   12, NONE_R },
-  { "t16_in_flight_held",                      ANCHOR_IN_FLIGHT,  ANCHOR_EV_HELD,     12, NONE_R, OWN_R,  -1, ANCHOR_IN_FLIGHT, 0,                                                   12, NONE_R },
-  { "t17_in_flight_sent",                      ANCHOR_IN_FLIGHT,  ANCHOR_EV_SENT,     12, NONE_R, NONE_R, -1, ANCHOR_IN_FLIGHT, 0,                                                   12, NONE_R },
-  { "t18_in_flight_accepted",                  ANCHOR_IN_FLIGHT,  ANCHOR_EV_ACCEPTED, 3,  NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_TIMER_DEL,                                RETRIES_MAX, NONE_R },
-  { "t19_in_flight_rejected_retry",            ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 12, NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_TIMER_ARM | ANCHOR_ACT_LINE_DROP_IF_UNHELD, 11, NONE_R },
-  { "t19_in_flight_rejected_retry_last",       ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 1,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_TIMER_ARM | ANCHOR_ACT_LINE_DROP_IF_UNHELD, 0,  NONE_R },
-  { "t20_in_flight_rejected_final",            ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 0,  NONE_R, NONE_R, 0, ANCHOR_NONE,       ANCHOR_ACT_ABORT,                                    0,  NONE_R },
-  { "t21_in_flight_flush",                     ANCHOR_IN_FLIGHT,  ANCHOR_EV_FLUSH,    7,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             7,  NONE_R },
+  { "t15_in_flight_attach",                    ANCHOR_IN_FLIGHT,  ANCHOR_EV_ATTACH,   0, 1000, NONE_R, NONE_R, -1, ANCHOR_IN_FLIGHT, 0,                                                   0, 0, NONE_R },
+  { "t16_in_flight_held",                      ANCHOR_IN_FLIGHT,  ANCHOR_EV_HELD,     0, 1000, NONE_R, OWN_R,  -1, ANCHOR_IN_FLIGHT, 0,                                                   0, 0, NONE_R },
+  { "t17_in_flight_sent",                      ANCHOR_IN_FLIGHT,  ANCHOR_EV_SENT,     0, 1000, NONE_R, NONE_R, -1, ANCHOR_IN_FLIGHT, 0,                                                   0, 0, NONE_R },
+  { "t18_in_flight_accepted",                  ANCHOR_IN_FLIGHT,  ANCHOR_EV_ACCEPTED, 1000, 2000,  NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_TIMER_DEL,                                0, 0, NONE_R },
+  { "t19_in_flight_rejected_retry",            ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 1000, 5000, NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_TIMER_ARM | ANCHOR_ACT_LINE_DROP_IF_UNHELD, 1000, 11000, NONE_R },
+  { "t19b_in_flight_rejected_last_ms",       ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 1000, 15999,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_TIMER_ARM | ANCHOR_ACT_LINE_DROP_IF_UNHELD, 1000, 1,  NONE_R },
+  { "t20_in_flight_rejected_final",            ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 1000, 16000,  NONE_R, NONE_R, 0, ANCHOR_NONE,       ANCHOR_ACT_ABORT,                                    0, 0,  NONE_R },
+  { "t20b_in_flight_rejected_far_past",        ANCHOR_IN_FLIGHT,  ANCHOR_EV_REJECTED, 1000, 30000, NONE_R, NONE_R, 0, ANCHOR_NONE,       ANCHOR_ACT_ABORT,                                    0, 0, NONE_R },
+  { "t21_in_flight_flush",                     ANCHOR_IN_FLIGHT,  ANCHOR_EV_FLUSH,    1000, 5000,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             0, 0,  NONE_R },
 
-  { "t22_retry_wait_attach",                   ANCHOR_RETRY_WAIT, ANCHOR_EV_ATTACH,   9,  NONE_R, NONE_R, -1, ANCHOR_RETRY_WAIT, 0,                                                  9,  NONE_R },
-  { "t23_retry_wait_held",                     ANCHOR_RETRY_WAIT, ANCHOR_EV_HELD,     9,  NONE_R, OWN_R,  -1, ANCHOR_RETRY_WAIT, 0,                                                  9,  NONE_R },
-  { "t24_retry_wait_sent",                     ANCHOR_RETRY_WAIT, ANCHOR_EV_SENT,     9,  NONE_R, NONE_R, 0, ANCHOR_IN_FLIGHT,  ANCHOR_ACT_MARK_SENT,                                9,  NONE_R },
-  { "t25_retry_wait_accepted_ignored",         ANCHOR_RETRY_WAIT, ANCHOR_EV_ACCEPTED, 9,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_IGNORED,                                  9,  NONE_R },
-  { "t26_retry_wait_rejected_ignored",         ANCHOR_RETRY_WAIT, ANCHOR_EV_REJECTED, 9,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_IGNORED,                                  9,  NONE_R },
-  { "t27_retry_wait_flush",                    ANCHOR_RETRY_WAIT, ANCHOR_EV_FLUSH,    9,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             9,  NONE_R },
+  { "t22_retry_wait_attach",                   ANCHOR_RETRY_WAIT, ANCHOR_EV_ATTACH,   0, 1000,  NONE_R, NONE_R, -1, ANCHOR_RETRY_WAIT, 0,                                                  0, 0,  NONE_R },
+  { "t23_retry_wait_held",                     ANCHOR_RETRY_WAIT, ANCHOR_EV_HELD,     0, 1000,  NONE_R, OWN_R,  -1, ANCHOR_RETRY_WAIT, 0,                                                  0, 0,  NONE_R },
+  { "t24_retry_wait_sent",                     ANCHOR_RETRY_WAIT, ANCHOR_EV_SENT,     1000, 5000,  NONE_R, NONE_R, 0, ANCHOR_IN_FLIGHT,  ANCHOR_ACT_MARK_SENT,                                1000, 11000,  NONE_R },
+  { "t25_retry_wait_accepted_ignored",         ANCHOR_RETRY_WAIT, ANCHOR_EV_ACCEPTED, 1000, 5000,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_IGNORED,                                  1000, 11000,  NONE_R },
+  { "t26_retry_wait_rejected_ignored",         ANCHOR_RETRY_WAIT, ANCHOR_EV_REJECTED, 1000, 5000,  NONE_R, NONE_R, 0, ANCHOR_RETRY_WAIT, ANCHOR_ACT_IGNORED,                                  1000, 11000,  NONE_R },
+  { "t27_retry_wait_flush",                    ANCHOR_RETRY_WAIT, ANCHOR_EV_FLUSH,    1000, 5000,  NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             0, 0,  NONE_R },
 
-  { "t28_confirmed_attach",                    ANCHOR_CONFIRMED,  ANCHOR_EV_ATTACH,   12, NONE_R, NONE_R, -1, ANCHOR_CONFIRMED, 0,                                                   12, NONE_R },
-  { "t29_confirmed_held",                      ANCHOR_CONFIRMED,  ANCHOR_EV_HELD,     12, NONE_R, OWN_R,  -1, ANCHOR_CONFIRMED, 0,                                                   12, NONE_R },
-  { "t30_confirmed_sent",                      ANCHOR_CONFIRMED,  ANCHOR_EV_SENT,     12, NONE_R, NONE_R, -1, ANCHOR_CONFIRMED, 0,                                                   12, NONE_R },
-  { "t31_confirmed_accepted_ignored",          ANCHOR_CONFIRMED,  ANCHOR_EV_ACCEPTED, 12, NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_IGNORED,                                  12, NONE_R },
-  { "t32_confirmed_rejected_ignored",          ANCHOR_CONFIRMED,  ANCHOR_EV_REJECTED, 12, NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_IGNORED,                                  12, NONE_R },
-  { "t33_confirmed_flush",                     ANCHOR_CONFIRMED,  ANCHOR_EV_FLUSH,    12, NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             12, NONE_R },
+  { "t28_confirmed_attach",                    ANCHOR_CONFIRMED,  ANCHOR_EV_ATTACH,   0, 1000, NONE_R, NONE_R, -1, ANCHOR_CONFIRMED, 0,                                                   0, 0, NONE_R },
+  { "t29_confirmed_held",                      ANCHOR_CONFIRMED,  ANCHOR_EV_HELD,     0, 1000, NONE_R, OWN_R,  -1, ANCHOR_CONFIRMED, 0,                                                   0, 0, NONE_R },
+  { "t30_confirmed_sent",                      ANCHOR_CONFIRMED,  ANCHOR_EV_SENT,     0, 1000, NONE_R, NONE_R, -1, ANCHOR_CONFIRMED, 0,                                                   0, 0, NONE_R },
+  { "t31_confirmed_accepted_ignored",          ANCHOR_CONFIRMED,  ANCHOR_EV_ACCEPTED, 1000, 5000, NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_IGNORED,                                  1000, 11000, NONE_R },
+  { "t32_confirmed_rejected_ignored",          ANCHOR_CONFIRMED,  ANCHOR_EV_REJECTED, 1000, 5000, NONE_R, NONE_R, 0, ANCHOR_CONFIRMED,  ANCHOR_ACT_IGNORED,                                  1000, 11000, NONE_R },
+  { "t33_confirmed_flush",                     ANCHOR_CONFIRMED,  ANCHOR_EV_FLUSH,    1000, 5000, NONE_R, NONE_R, 0, ANCHOR_PENDING,    A_FLUSH,                                             0, 0, NONE_R },
 };
 
 static void
@@ -148,19 +151,21 @@ run_tcase(const struct tcase *tc)
 
   case_begin(tc->name);
 
-  ctx.retries_left = tc->ctx_retries;
+  ctx.first_sent_ms = tc->ctx_first;
+  ctx.now_ms = tc->ctx_now;
   ctx.hold_reason = tc->ctx_reason;
   ctx.held_for = tc->ctx_held_for;
 
   // Poison the result: the function must fill every field
   memset(&res, 0xa5, sizeof(res));
 
-  rc = airplay_anchor_transition(tc->from, tc->ev, &ctx, RETRIES_MAX, &res);
+  rc = airplay_anchor_transition(tc->from, tc->ev, &ctx, BUDGET_MS, &res);
 
   CHECK(rc == tc->rc);
   CHECK(res.state == tc->to);
   CHECK(res.actions == tc->actions);
-  CHECK(res.retries_left == tc->retries);
+  CHECK(res.first_sent_ms == tc->first);
+  CHECK(res.budget_left_ms == tc->left);
   CHECK(res.hold_reason == tc->reason);
 
   case_end();
@@ -231,7 +236,7 @@ allowed_actions(enum airplay_anchor_state from, enum airplay_anchor_event ev)
 static void
 t_sweep_all_cells(void)
 {
-  static const int budgets[] = { 0, 1 };
+  static const struct { uint64_t first, now; } clocks[] = { { 1000, 5000 }, { 1000, 20000 } };
   static const enum airplay_anchor_hold_reason reasons[] = { ANCHOR_HOLD_NONE, ANCHOR_HOLD_SIBLING };
   struct airplay_anchor_ctx ctx;
   struct airplay_anchor_result res;
@@ -244,11 +249,12 @@ t_sweep_all_cells(void)
       for (b = 0; b < 2; b++)
 	for (r = 0; r < 2; r++)
 	  {
-	    ctx.retries_left = budgets[b];
+	    ctx.first_sent_ms = clocks[b].first;
+	    ctx.now_ms = clocks[b].now;
 	    ctx.hold_reason = reasons[r];
 	    ctx.held_for = ANCHOR_HOLD_OWN_AGE;
 
-	    rc = airplay_anchor_transition(from, ev, &ctx, RETRIES_MAX, &res);
+	    rc = airplay_anchor_transition(from, ev, &ctx, BUDGET_MS, &res);
 
 	    CHECK((rc == 0) == legal[from][ev]);
 	    CHECK(rc == 0 || rc == -1);
@@ -258,7 +264,7 @@ t_sweep_all_cells(void)
 		// An illegal pair changes nothing
 		CHECK(res.state == (enum airplay_anchor_state)from);
 		CHECK(res.actions == 0);
-		CHECK(res.retries_left == ctx.retries_left);
+		CHECK(res.first_sent_ms == ctx.first_sent_ms);
 		CHECK(res.hold_reason == ctx.hold_reason);
 		continue;
 	      }
@@ -269,12 +275,17 @@ t_sweep_all_cells(void)
 	    // The retry timer is armed only on entry to the retry wait
 	    CHECK(((res.actions & ANCHOR_ACT_TIMER_ARM) != 0) == (res.state == ANCHOR_RETRY_WAIT && from != ANCHOR_RETRY_WAIT));
 
-	    // The budget is never negative and never above the maximum
-	    CHECK(res.retries_left >= 0 && res.retries_left <= RETRIES_MAX);
+	    // The anchor start is cleared, kept, or set to the clock by a send
+	    CHECK(res.first_sent_ms == 0 || res.first_sent_ms == ctx.first_sent_ms
+		  || (ev == ANCHOR_EV_SENT && res.first_sent_ms == ctx.now_ms));
 
-	    // The budget changes only on an accepted or rejected in-flight anchor
-	    if (!(from == ANCHOR_IN_FLIGHT && (ev == ANCHOR_EV_ACCEPTED || ev == ANCHOR_EV_REJECTED)))
-	      CHECK(res.retries_left == ctx.retries_left);
+	    // What is left of the budget never exceeds it
+	    CHECK(res.budget_left_ms <= BUDGET_MS);
+
+	    // The anchor start changes only on a send, an answer, a flush or an attach
+	    if (!(ev == ANCHOR_EV_SENT || ev == ANCHOR_EV_ACCEPTED || ev == ANCHOR_EV_REJECTED
+		  || ev == ANCHOR_EV_FLUSH || ev == ANCHOR_EV_ATTACH))
+	      CHECK(res.first_sent_ms == ctx.first_sent_ms);
 	  }
 
   case_end();
@@ -599,7 +610,7 @@ h_unknown_peer_released(void)
 struct sim_session
 {
   enum airplay_anchor_state state;
-  int retries;
+  uint64_t first_sent;
   enum airplay_anchor_hold_reason reason;
   bool live;
   bool timer_armed;
@@ -615,26 +626,33 @@ struct sim
   struct sim_session s[SIM_SESSIONS];
   bool line_mapped;
   int line_drops;
-  int retries_max;
+  uint64_t budget_ms;
+  uint64_t now_ms;
   // A session that must be in a given state after every step, or -1
   int watch_idx;
   enum airplay_anchor_state watch_state;
 };
 
 static void
-sim_init(struct sim *m, int retries_max)
+sim_init(struct sim *m, uint64_t budget_ms)
 {
   int i;
 
   memset(m, 0, sizeof(*m));
-  m->retries_max = retries_max;
+  m->budget_ms = budget_ms;
+  m->now_ms = 1000;
   m->watch_idx = -1;
   for (i = 0; i < SIM_SESSIONS; i++)
     {
       m->s[i].state = ANCHOR_NONE;
-      m->s[i].retries = retries_max;
       m->s[i].live = true;
     }
+}
+
+static void
+sim_advance(struct sim *m, uint64_t ms)
+{
+  m->now_ms += ms;
 }
 
 static int
@@ -662,11 +680,12 @@ step(struct sim *m, int idx, enum airplay_anchor_event ev, enum airplay_anchor_h
   struct airplay_anchor_result res;
   int i;
 
-  ctx.retries_left = s->retries;
+  ctx.first_sent_ms = s->first_sent;
+  ctx.now_ms = m->now_ms;
   ctx.hold_reason = s->reason;
   ctx.held_for = held_for;
 
-  if (airplay_anchor_transition(s->state, ev, &ctx, m->retries_max, &res) < 0)
+  if (airplay_anchor_transition(s->state, ev, &ctx, m->budget_ms, &res) < 0)
     {
       CHECK(res.state == s->state);
       CHECK(res.actions == 0);
@@ -678,7 +697,7 @@ step(struct sim *m, int idx, enum airplay_anchor_event ev, enum airplay_anchor_h
     s->timer_armed = false;
 
   s->state = res.state;
-  s->retries = res.retries_left;
+  s->first_sent = res.first_sent_ms;
   s->reason = res.hold_reason;
 
   if (res.actions & ANCHOR_ACT_MARK_SENT)
@@ -706,7 +725,7 @@ step(struct sim *m, int idx, enum airplay_anchor_event ev, enum airplay_anchor_h
   for (i = 0; i < SIM_SESSIONS; i++)
     CHECK(m->s[i].timer_armed == (m->s[i].state == ANCHOR_RETRY_WAIT));
 
-  CHECK(s->retries >= 0 && s->retries <= m->retries_max);
+  CHECK(res.budget_left_ms <= m->budget_ms);
 
   if (m->watch_idx >= 0)
     CHECK(m->s[m->watch_idx].state == m->watch_state);
@@ -736,7 +755,7 @@ s_cold_start_both_accept(void)
   struct sim m;
 
   case_begin("s_cold_start_both_accept");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -750,8 +769,8 @@ s_cold_start_both_accept(void)
   CHECK(m.s[A].state == ANCHOR_CONFIRMED);
   CHECK(m.s[B].state == ANCHOR_CONFIRMED);
   CHECK(m.line_mapped);
-  CHECK(m.s[A].retries == RETRIES_MAX);
-  CHECK(m.s[B].retries == RETRIES_MAX);
+  CHECK(m.s[A].first_sent == 0);
+  CHECK(m.s[B].first_sent == 0);
   CHECK(m.line_drops == 0);
 
   case_end();
@@ -763,7 +782,7 @@ s_rejection_while_sibling_in_flight_keeps_line(void)
   struct sim m;
 
   case_begin("s_rejection_while_sibling_in_flight_keeps_line");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -793,7 +812,7 @@ s_both_rejected(void)
   struct sim m;
 
   case_begin("s_both_rejected");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -830,25 +849,30 @@ s_retry_budget_exhausted(void)
   int ret;
 
   case_begin("s_retry_budget_exhausted");
-  sim_init(&m, 3);
+  sim_init(&m, 3000);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
+  CHECK(m.s[A].first_sent == 1000);
   STEP(&m, A, ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
-  CHECK(m.s[A].retries == 2);
+  CHECK(m.s[A].first_sent == 1000);
+
+  sim_advance(&m, 1500);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
+  CHECK(m.s[A].first_sent == 1000);
+  // Still within the budget: 1500 ms after the first send
   STEP(&m, A, ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
-  CHECK(m.s[A].retries == 1);
-  STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
-  STEP(&m, A, ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
-  CHECK(m.s[A].retries == 0);
+  CHECK(m.s[A].state == ANCHOR_RETRY_WAIT);
+
+  sim_advance(&m, 1500);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
 
   ret = step(&m, A, ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
   CHECK(ret >= 0 && (ret & ANCHOR_ACT_ABORT));
   CHECK(m.s[A].state == ANCHOR_NONE);
   CHECK(!m.s[A].timer_armed);
-  CHECK(m.s[A].sends == 3 + 1);
+  CHECK(m.s[A].sends == 3);
+  CHECK(m.s[A].first_sent == 0);
 
   case_end();
 }
@@ -860,7 +884,7 @@ s_answer_after_flush_ignored(void)
   int ret;
 
   case_begin("s_answer_after_flush_ignored");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
@@ -878,7 +902,7 @@ s_answer_after_flush_ignored(void)
   ret = step(&m, A, ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
   CHECK(ret >= 0 && (ret & ANCHOR_ACT_IGNORED));
   CHECK(m.s[A].state == ANCHOR_PENDING);
-  CHECK(m.s[A].retries == RETRIES_MAX);
+  CHECK(m.s[A].first_sent == 0);
 
   case_end();
 }
@@ -889,7 +913,7 @@ s_flush_while_in_flight_with_confirmed_sibling(void)
   struct sim m;
 
   case_begin("s_flush_while_in_flight_with_confirmed_sibling");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   sim_confirm(&m, A);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -913,7 +937,7 @@ s_offset_flush_with_sibling_in_flight_keeps_line(void)
   struct sim m;
 
   case_begin("s_offset_flush_with_sibling_in_flight_keeps_line");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   sim_confirm(&m, A);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -941,7 +965,7 @@ s_flush_in_retry_wait_cancels_timer(void)
   struct sim m;
 
   case_begin("s_flush_in_retry_wait_cancels_timer");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
@@ -951,8 +975,8 @@ s_flush_in_retry_wait_cancels_timer(void)
   STEP(&m, A, ANCHOR_EV_FLUSH, ANCHOR_HOLD_NONE);
   CHECK(m.s[A].state == ANCHOR_PENDING);
   CHECK(!m.s[A].timer_armed);
-  // A flush does not give the budget back
-  CHECK(m.s[A].retries == RETRIES_MAX - 1);
+  // A flush closes the anchor, so its budget starts afresh with the next send
+  CHECK(m.s[A].first_sent == 0);
 
   case_end();
 }
@@ -963,7 +987,7 @@ s_failed_session_never_holds(void)
   struct sim m;
 
   case_begin("s_failed_session_never_holds");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, B, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
@@ -994,7 +1018,7 @@ s_hold_bound_expiry(void)
   struct sim m;
 
   case_begin("s_hold_bound_expiry");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   STEP(&m, A, ANCHOR_EV_SENT, ANCHOR_HOLD_NONE);
@@ -1016,7 +1040,7 @@ s_held_reason_sticky(void)
   struct sim m;
 
   case_begin("s_held_reason_sticky");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   STEP(&m, A, ANCHOR_EV_ATTACH, ANCHOR_HOLD_NONE);
   CHECK(m.s[A].reason == ANCHOR_HOLD_NONE);
@@ -1045,7 +1069,7 @@ s_misattributed_answer_chain(void)
   int ret;
 
   case_begin("s_misattributed_answer_chain");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   // An anchor is overtaken by a flush, a new anchor is sent, and the old
   // anchor's late rejection is taken for the new anchor's
@@ -1079,7 +1103,7 @@ s_group_pause_resume(void)
   struct sim m;
 
   case_begin("s_group_pause_resume");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   sim_confirm(&m, A);
   sim_confirm(&m, B);
@@ -1108,7 +1132,7 @@ s_join_while_playing(void)
   struct sim m;
 
   case_begin("s_join_while_playing");
-  sim_init(&m, RETRIES_MAX);
+  sim_init(&m, BUDGET_MS);
 
   sim_confirm(&m, A);
   m.watch_idx = A;

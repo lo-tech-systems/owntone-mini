@@ -93,6 +93,10 @@ void config_get_str_copy(const char *key, const char *fallback, char *buf, size_
 // Read an integer value. Returns fallback if absent or wrong type.
 int  config_get_int(const char *key, int fallback);
 
+// An integer setting clamped to a range: a value outside it is replaced by
+// the fallback, with one warning per key per run
+int  config_get_int_ranged(const char *key, int fallback, int lo, int hi);
+
 // Read a boolean value. Returns fallback if absent or wrong type.
 bool config_get_bool(const char *key, bool fallback);
 

@@ -291,6 +291,27 @@ config_get_int(const char *key, int fallback)
   return ret;
 }
 
+int
+config_get_int_ranged(const char *key, int fallback, int lo, int hi)
+{
+  static const char *warned[8];
+  int value;
+  int i;
+
+  value = config_get_int(key, fallback);
+  if (value >= lo && value <= hi)
+    return value;
+
+  for (i = 0; i < (int)ARRAY_SIZE(warned) && warned[i]; i++)
+    if (strcmp(warned[i], key) == 0)
+      return fallback;
+
+  if (i < (int)ARRAY_SIZE(warned))
+    warned[i] = key;
+  DPRINTF(E_WARN, L_MISC, "%s must be %d..%d; using %d\n", key, lo, hi, fallback);
+  return fallback;
+}
+
 static bool
 get_bool_unlocked(const char *key, bool fallback)
 {

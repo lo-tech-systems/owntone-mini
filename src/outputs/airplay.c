@@ -180,7 +180,8 @@
 //   ANCHOR_MIN_AHEAD_MS              500      floor for a derived point; above
 //                                             ANCHOR_HOLD_MAX_MS, and not above
 //                                             ANCHOR_RETRY_WAIT_MS
-//   ANCHOR_RETRY_WAIT_MS x RETRIES   500 x 12 about six seconds in all; each
+//   ANCHOR_RETRY_WAIT_MS             500      within anchor_budget_ms (default
+//                                             15 s) of the first send; each
 //                                             retry re-derives its point, so
 //                                             the wait stays well below the
 //                                             anchor lead (the output buffer
@@ -204,12 +205,10 @@
 //
 // Some receivers reject a SETRATEANCHORTIME in-band (RTSP 200 with a nonzero
 // plist status) when it is placed before their clock has locked onto our PTP
-// timeline; the anchor is retried a bounded number of times before the
-// session is failed outright. Audio queued in the meantime is simply held by
-// the receiver, so streaming state is unaffected while a retry is pending.
-// The wait is short so a receiver is anchored soon after its clock locks, and
-// the count keeps the whole allowance at about six seconds.
-#define AIRPLAY_BUFFERED_ANCHOR_RETRIES_MAX   12
+// timeline; the anchor is retried for a time budget from its first send, then
+// the session is failed outright. Audio queued in the meantime is simply held
+// by the receiver, so streaming state is unaffected while a retry is pending.
+// The wait is short so a receiver is anchored soon after its clock locks.
 #define AIRPLAY_BUFFERED_ANCHOR_RETRY_WAIT_MS 500
 // A receiver often rejects an anchor sent soon after it became our clock
 // peer, so the first anchor of a session is held until the peer is this old.
@@ -704,7 +703,7 @@ struct airplay_session
   // stream is not shown moving on; negative when not held
   double held_elapsed_s;
   // The anchor of a buffered session, see airplay_anchor.h for the states and
-  // the rules. Only anchor_event() writes these four fields and arms or
+  // the rules. Only anchor_event() writes these fields and arms or
   // deletes the retry timer.
   enum airplay_anchor_state anchor_state;
   // Why a pending anchor was held back by the write tick, for the line logged
@@ -713,9 +712,12 @@ struct airplay_session
   // When the unanswered anchor was sent, for how long it may hold the shared
   // write head and for the answer latency in the log
   uint64_t anchor_sent_ms;
-  // Rejected anchors are retried from this timer, this many more times
+  // Rejected anchors are retried from this timer while the budget from the
+  // first send lasts; budget_left_ms is what the latest answer left, for its log line
   struct event *anchorev;
-  int anchor_retries_left;
+  uint64_t anchor_first_sent_ms;
+  uint64_t anchor_budget_ms;
+  uint64_t anchor_budget_left_ms;
   // Set once the unanswered anchor has been held against the write head for
   // the longest allowed time, so that is only logged once per anchor
   bool anchor_hold_given_up;
@@ -2595,7 +2597,6 @@ session_make(struct output_device *device, int callback_id)
 
   session->serial = airplay_session_serial_next++;
 
-  session->anchor_retries_left = AIRPLAY_BUFFERED_ANCHOR_RETRIES_MAX;
 
   session->devname = strdup(device->name);
   // So a session made for a silent device whose record goes before the start
@@ -6053,7 +6054,7 @@ master_session_anchor_holders(struct airplay_master_session *ams, struct airplay
 
 // The one writer of a session's anchor state. Applies a transition of the state
 // machine in airplay_anchor.h and every side effect it calls for: the retry
-// timer, the retry budget, the send time, the hold qualifier, and the shared
+// timer, the time budget, the send time, the hold qualifier, and the shared
 // line when the event says so. The actions the caller must take itself (end
 // the session, ignore an answer) are returned. An event that is not legal in
 // the current state is logged and changes nothing, which cannot happen if
@@ -6067,11 +6068,16 @@ anchor_event(struct airplay_session *session, enum airplay_anchor_event ev, enum
   struct airplay_master_session *ams;
   int holders;
 
-  ctx.retries_left = session->anchor_retries_left;
+  // The budget is read when an anchor begins its life: a new session or a flush
+  if (ev == ANCHOR_EV_ATTACH || ev == ANCHOR_EV_FLUSH)
+    session->anchor_budget_ms = config_get_int_ranged("anchor_budget_ms", 15000, 3000, 60000);
+
+  ctx.first_sent_ms = session->anchor_first_sent_ms;
+  ctx.now_ms = monotonic_ms();
   ctx.hold_reason = session->anchor_hold_reason;
   ctx.held_for = held_for;
 
-  if (airplay_anchor_transition(session->anchor_state, ev, &ctx, AIRPLAY_BUFFERED_ANCHOR_RETRIES_MAX, &res) < 0)
+  if (airplay_anchor_transition(session->anchor_state, ev, &ctx, session->anchor_budget_ms, &res) < 0)
     {
       DPRINTF(E_LOG, L_AIRPLAY, "Bug! Anchor event %s in state %s for '%s', ignored\n",
               airplay_anchor_event_name(ev), airplay_anchor_state_name(session->anchor_state), session->devname);
@@ -6082,12 +6088,13 @@ anchor_event(struct airplay_session *session, enum airplay_anchor_event ev, enum
           airplay_anchor_state_name(session->anchor_state), airplay_anchor_state_name(res.state), airplay_anchor_event_name(ev));
 
   session->anchor_state = res.state;
-  session->anchor_retries_left = res.retries_left;
+  session->anchor_first_sent_ms = res.first_sent_ms;
+  session->anchor_budget_left_ms = res.budget_left_ms;
   session->anchor_hold_reason = res.hold_reason;
 
   if (res.actions & ANCHOR_ACT_MARK_SENT)
     {
-      session->anchor_sent_ms = monotonic_ms();
+      session->anchor_sent_ms = ctx.now_ms;
       session->anchor_hold_given_up = false;
     }
 
@@ -6286,7 +6293,6 @@ response_handler_send_anchor(struct evrtsp_request *req, struct airplay_session 
   char stats_desc[192];
   uint64_t answer_ms;
   unsigned actions;
-  int retries_before;
   bool accepted;
 
   answer_ms = monotonic_ms() - session->anchor_sent_ms;
@@ -6305,9 +6311,6 @@ response_handler_send_anchor(struct evrtsp_request *req, struct airplay_session 
   anchor_sent_stats_describe(stats_desc, sizeof(stats_desc), session);
 
   accepted = (req->response_code == RTSP_OK && inband_status == 0);
-
-  // The budget as it was when the answer arrived, for the log below
-  retries_before = session->anchor_retries_left;
 
   actions = anchor_event(session, accepted ? ANCHOR_EV_ACCEPTED : ANCHOR_EV_REJECTED, ANCHOR_HOLD_NONE);
 
@@ -6349,12 +6352,12 @@ response_handler_send_anchor(struct evrtsp_request *req, struct airplay_session 
     }
 
   if (!(actions & ANCHOR_ACT_ABORT))
-    DPRINTF(E_LOG, L_AIRPLAY, "SETRATEANCHORTIME rejected by '%s' (%d %s, in-band %" PRIi64 ") after %" PRIu64 " ms, retrying in %d ms (%d retries left): %s\n",
+    DPRINTF(E_LOG, L_AIRPLAY, "SETRATEANCHORTIME rejected by '%s' (%d %s, in-band %" PRIi64 ") after %" PRIu64 " ms, retrying in %d ms (%" PRIu64 " ms of the budget left): %s\n",
             session->devname, req->response_code, req->response_code_line, inband_status, answer_ms,
-            AIRPLAY_BUFFERED_ANCHOR_RETRY_WAIT_MS, retries_before - 1, stats_desc);
+            AIRPLAY_BUFFERED_ANCHOR_RETRY_WAIT_MS, session->anchor_budget_left_ms, stats_desc);
   else
-    DPRINTF(E_LOG, L_AIRPLAY, "SETRATEANCHORTIME rejected by '%s' (%d %s, in-band %" PRIi64 ") after %" PRIu64 " ms, no retries left: %s\n",
-            session->devname, req->response_code, req->response_code_line, inband_status, answer_ms, stats_desc);
+    DPRINTF(E_LOG, L_AIRPLAY, "SETRATEANCHORTIME rejected by '%s' (%d %s, in-band %" PRIi64 ") after %" PRIu64 " ms, budget of %" PRIu64 " ms spent: %s\n",
+            session->devname, req->response_code, req->response_code_line, inband_status, answer_ms, session->anchor_budget_ms, stats_desc);
 
   // The response body may say why the anchor was rejected
   if (response)

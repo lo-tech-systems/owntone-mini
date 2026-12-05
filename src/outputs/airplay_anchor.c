@@ -21,6 +21,19 @@
 
 #include "airplay_anchor.h"
 
+// What is left of the budget for an anchor first sent at first_sent_ms; none
+// is open when that is 0
+static uint64_t
+budget_left(uint64_t first_sent_ms, uint64_t now_ms, uint64_t budget_ms)
+{
+  uint64_t spent;
+
+  if (first_sent_ms == 0)
+    return 0;
+  spent = now_ms - first_sent_ms;
+  return spent < budget_ms ? budget_ms - spent : 0;
+}
+
 // Every state and event pair is accounted for. A pair that cannot happen if
 // the callers test the state before raising the event is illegal. An answer in
 // a state other than in flight is not illegal: it is ignored, because
@@ -28,12 +41,13 @@
 // flush can overtake an anchor that is still unanswered.
 int
 airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_event ev,
-			  const struct airplay_anchor_ctx *ctx, int retries_max,
-			  struct airplay_anchor_result *out)
+                          const struct airplay_anchor_ctx *ctx, uint64_t budget_ms,
+                          struct airplay_anchor_result *out)
 {
   out->state = from;
   out->actions = 0;
-  out->retries_left = ctx->retries_left;
+  out->first_sent_ms = ctx->first_sent_ms;
+  out->budget_left_ms = budget_left(ctx->first_sent_ms, ctx->now_ms, budget_ms);
   out->hold_reason = ctx->hold_reason;
 
   switch (from)
@@ -44,6 +58,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 
 	out->state = ANCHOR_PENDING;
 	out->hold_reason = ANCHOR_HOLD_NONE;
+	out->first_sent_ms = 0;
+	out->budget_left_ms = 0;
 	return 0;
 
       case ANCHOR_PENDING:
@@ -64,6 +80,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	      out->state = ANCHOR_IN_FLIGHT;
 	      out->actions = ANCHOR_ACT_MARK_SENT;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = ctx->first_sent_ms ? ctx->first_sent_ms : ctx->now_ms;
+	      out->budget_left_ms = budget_left(out->first_sent_ms, ctx->now_ms, budget_ms);
 	      return 0;
 
 	    case ANCHOR_EV_ACCEPTED:
@@ -74,6 +92,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	    case ANCHOR_EV_FLUSH:
 	      out->actions = ANCHOR_ACT_TIMER_DEL | ANCHOR_ACT_LINE_RESET_IF_UNHELD;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = 0;
+	      out->budget_left_ms = 0;
 	      return 0;
 
 	    default:
@@ -86,20 +106,22 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	    case ANCHOR_EV_ACCEPTED:
 	      out->state = ANCHOR_CONFIRMED;
 	      out->actions = ANCHOR_ACT_TIMER_DEL;
-	      out->retries_left = retries_max;
+	      out->first_sent_ms = 0;
+	      out->budget_left_ms = 0;
 	      return 0;
 
 	    case ANCHOR_EV_REJECTED:
-	      if (ctx->retries_left > 0)
+	      if (ctx->now_ms - ctx->first_sent_ms < budget_ms)
 		{
 		  out->state = ANCHOR_RETRY_WAIT;
 		  out->actions = ANCHOR_ACT_TIMER_ARM | ANCHOR_ACT_LINE_DROP_IF_UNHELD;
-		  out->retries_left = ctx->retries_left - 1;
 		}
 	      else
 		{
 		  out->state = ANCHOR_NONE;
 		  out->actions = ANCHOR_ACT_ABORT;
+		  out->first_sent_ms = 0;
+		  out->budget_left_ms = 0;
 		}
 	      return 0;
 
@@ -107,6 +129,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	      out->state = ANCHOR_PENDING;
 	      out->actions = ANCHOR_ACT_TIMER_DEL | ANCHOR_ACT_LINE_RESET_IF_UNHELD;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = 0;
+	      out->budget_left_ms = 0;
 	      return 0;
 
 	    default:
@@ -120,6 +144,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	      out->state = ANCHOR_IN_FLIGHT;
 	      out->actions = ANCHOR_ACT_MARK_SENT;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = ctx->first_sent_ms ? ctx->first_sent_ms : ctx->now_ms;
+	      out->budget_left_ms = budget_left(out->first_sent_ms, ctx->now_ms, budget_ms);
 	      return 0;
 
 	    case ANCHOR_EV_ACCEPTED:
@@ -131,6 +157,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	      out->state = ANCHOR_PENDING;
 	      out->actions = ANCHOR_ACT_TIMER_DEL | ANCHOR_ACT_LINE_RESET_IF_UNHELD;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = 0;
+	      out->budget_left_ms = 0;
 	      return 0;
 
 	    default:
@@ -149,6 +177,8 @@ airplay_anchor_transition(enum airplay_anchor_state from, enum airplay_anchor_ev
 	      out->state = ANCHOR_PENDING;
 	      out->actions = ANCHOR_ACT_TIMER_DEL | ANCHOR_ACT_LINE_RESET_IF_UNHELD;
 	      out->hold_reason = ANCHOR_HOLD_NONE;
+	      out->first_sent_ms = 0;
+	      out->budget_left_ms = 0;
 	      return 0;
 
 	    default:
