@@ -58,7 +58,7 @@ airptp_hexdump(const char *msg, void *data, size_t data_len)
 }
 
 void
-airptp_logmsg(const char *fmt, ...)
+airptp_logmsg(enum airptp_severity severity, const char *fmt, ...)
 {
   va_list ap;
   char content[2048];
@@ -72,9 +72,9 @@ airptp_logmsg(const char *fmt, ...)
   va_end(ap);
 
   if (ret < 0)
-    airptp_cb.logmsg("[error printing log message]");
+    airptp_cb.logmsg(severity, "[error printing log message]");
   else
-    airptp_cb.logmsg("%s", content);
+    airptp_cb.logmsg(severity, "%s", content);
 }
 
 void
@@ -112,14 +112,14 @@ airptp_daemon_bind(const char *node)
     RETURN_ERROR(AIRPTP_ERR_INVALID, "Could not bind to PTP event port, usually 319. Check privileges and that it's free.");
 
   if (event_socket.fd4 < 0 || event_socket.fd6 < 0)
-    airptp_logmsg("Couldn't bind port %hu for %s", airptp_event_port, (event_socket.fd6 < 0) ? "ipv6" : "ipv4");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Couldn't bind port %hu for %s", airptp_event_port, (event_socket.fd6 < 0) ? "ipv6" : "ipv4");
 
   ret = utils_net_bind(&general_socket, node, airptp_general_port);
   if (ret < 0)
     RETURN_ERROR(AIRPTP_ERR_INVALID, "Could not bind to PTP general port, usually 320. Check privileges and that it's free.");
 
   if (general_socket.fd4 < 0 || general_socket.fd6 < 0)
-    airptp_logmsg("Couldn't bind port %hu for %s", airptp_general_port, (general_socket.fd6 < 0) ? "ipv6" : "ipv4");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Couldn't bind port %hu for %s", airptp_general_port, (general_socket.fd6 < 0) ? "ipv6" : "ipv4");
 
   hdl = calloc(1, sizeof(struct airptp_handle));
   if (!hdl)
@@ -296,6 +296,9 @@ airptp_peer_stats_get(uint32_t peer_id, struct airptp_peer_stats *stats, struct 
     stats->added_ms = atomic_load_explicit(&slot->added_ms, memory_order_relaxed);
     stats->first_delay_req_ms = atomic_load_explicit(&slot->first_delay_req_ms, memory_order_relaxed);
     stats->last_delay_req_ms = atomic_load_explicit(&slot->last_delay_req_ms, memory_order_relaxed);
+    stats->sync_sent = atomic_load_explicit(&slot->sync_sent, memory_order_relaxed);
+    stats->announce_sent = atomic_load_explicit(&slot->announce_sent, memory_order_relaxed);
+    stats->send_errors = atomic_load_explicit(&slot->send_errors, memory_order_relaxed);
 
     // The slot was freed or reused while we read it
     if (atomic_load_explicit(&slot->id, memory_order_acquire) != peer_id)

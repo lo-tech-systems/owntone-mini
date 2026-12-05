@@ -45,8 +45,10 @@ hexdump(const char *msg, uint8_t *mem, size_t len) {
 }
 
 static void
-logmsg(const char *fmt, ...) {
+logmsg(enum airptp_severity severity, const char *fmt, ...) {
   va_list ap;
+
+  (void)severity;
 
   va_start(ap, fmt);
   vprintf(fmt, ap);
@@ -102,7 +104,8 @@ main(int argc, char * argv[])
   if (ret < 0)
     printf("test1.c result no stats for peer_id=%" PRIu32 "\n", peer_id);
   else
-    printf("test1.c result delay_req_count=%" PRIu32 " signaling_count=%" PRIu32 "\n", stats.delay_req_count, stats.signaling_count);
+    printf("test1.c result delay_req_count=%" PRIu32 " signaling_count=%" PRIu32 " sync_sent=%" PRIu32 " announce_sent=%" PRIu32 " send_errors=%" PRIu32 "\n",
+           stats.delay_req_count, stats.signaling_count, stats.sync_sent, stats.announce_sent, stats.send_errors);
 
   airptp_end(hdl);
 

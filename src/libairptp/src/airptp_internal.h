@@ -109,6 +109,9 @@ struct airptp_peer_stats_slot
   _Atomic uint32_t delay_req_count;
   _Atomic uint32_t pdelay_req_count;
   _Atomic uint32_t signaling_count;
+  _Atomic uint32_t sync_sent;
+  _Atomic uint32_t announce_sent;
+  _Atomic uint32_t send_errors;
 };
 
 struct airptp_daemon
@@ -161,7 +164,7 @@ void
 airptp_hexdump(const char *msg, void *data, size_t data_len);
 
 void
-airptp_logmsg(const char *fmt, ...);
+airptp_logmsg(enum airptp_severity severity, const char *fmt, ...);
 
 void
 airptp_thread_name_set(const char *name);

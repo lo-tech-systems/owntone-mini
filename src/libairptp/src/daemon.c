@@ -207,7 +207,7 @@ peers_prune(struct airptp_daemon *daemon)
       peer = &daemon->peers[i];
       if (!peer->is_active)
 	{
-	  airptp_logmsg("Removing inactive peer with id %" PRIu32, peer->id);
+	  airptp_logmsg(AIRPTP_SEV_DEBUG, "Removing inactive peer with id %" PRIu32, peer->id);
 	  peer_stats_slot_free(daemon, peer);
 	  peer_clear(peer);
 	  n_pruned++;
@@ -259,6 +259,34 @@ peer_stats_update(struct airptp_daemon *daemon, struct airptp_peer *peer, uint8_
   atomic_store_explicit(&slot->delay_req_count, count + 1, memory_order_release);
 }
 
+// Counts what we sent the peer: a Sync or an Announce that left the socket
+// whole, or a send of any message that failed or was short. Daemon thread,
+// atomic stores, as peer_stats_update()
+void
+daemon_peer_sent(struct airptp_daemon *daemon, struct airptp_peer *peer, uint8_t msg_type, bool ok)
+{
+  struct airptp_peer_stats_slot *slot;
+  _Atomic uint32_t *counter;
+  uint32_t count;
+
+  if (peer->stats_slot < 0)
+    return;
+
+  slot = &daemon->peer_stats[peer->stats_slot];
+
+  if (!ok)
+    counter = &slot->send_errors;
+  else if (msg_type == PTP_MSGTYPE_SYNC)
+    counter = &slot->sync_sent;
+  else if (msg_type == PTP_MSGTYPE_ANNOUNCE)
+    counter = &slot->announce_sent;
+  else
+    return;
+
+  count = atomic_load_explicit(counter, memory_order_relaxed);
+  atomic_store_explicit(counter, count + 1, memory_order_relaxed);
+}
+
 static void
 peer_probe_update(struct airptp_peer *peer, uint8_t msg_type)
 {
@@ -300,6 +328,8 @@ void
 daemon_peer_announce(struct airptp_daemon *daemon, union utils_net_sockaddr *peer_addr, uint64_t sender_clock_id, uint64_t gm_clock_id)
 {
   struct airptp_peer *peer;
+  struct airptp_peer_stats_slot *slot;
+  uint32_t delay_req_count = 0, sync_sent = 0, announce_sent = 0, send_errors = 0;
   char straddr[64];
   uint64_t now;
   int i;
@@ -330,8 +360,15 @@ daemon_peer_announce(struct airptp_daemon *daemon, union utils_net_sockaddr *pee
 
   peer->own_gm_noted = true;
   utils_net_address_get(straddr, sizeof(straddr), &peer->naddr);
-  airptp_logmsg("PTP peer %s probes our clock (for %" PRIu64 " ms) but keeps announcing grandmaster %" PRIx64 " (sender %" PRIx64 ", ours %" PRIx64 "), so it is not following our clock",
-    straddr, now - peer->probe_streak_ms, gm_clock_id, sender_clock_id, daemon->clock_id);
+  if (peer->stats_slot >= 0) {
+    slot = &daemon->peer_stats[peer->stats_slot];
+    delay_req_count = atomic_load_explicit(&slot->delay_req_count, memory_order_relaxed);
+    sync_sent = atomic_load_explicit(&slot->sync_sent, memory_order_relaxed);
+    announce_sent = atomic_load_explicit(&slot->announce_sent, memory_order_relaxed);
+    send_errors = atomic_load_explicit(&slot->send_errors, memory_order_relaxed);
+  }
+  airptp_logmsg(AIRPTP_SEV_INFO, "PTP peer %s probes our clock (for %" PRIu64 " ms) but keeps announcing grandmaster %" PRIx64 " (sender %" PRIx64 ", ours %" PRIx64 "), so it is not following our clock: %" PRIu32 " delay requests from it, %" PRIu32 " Sync and %" PRIu32 " Announce sent to it, %" PRIu32 " send errors",
+    straddr, now - peer->probe_streak_ms, gm_clock_id, sender_clock_id, daemon->clock_id, delay_req_count, sync_sent, announce_sent, send_errors);
 }
 
 static bool
@@ -361,12 +398,12 @@ daemon_peer_add(struct airptp_daemon *daemon, struct airptp_peer *peer)
   utils_net_address_get(straddr, sizeof(straddr), &peer->naddr);
 
   if (daemon->num_peers >= AIRPTP_MAX_PEERS) {
-    airptp_logmsg("Max number of PTP peers reached (num_peers %d), can't add %s", daemon->num_peers, straddr);
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Max number of PTP peers reached (num_peers %d), can't add %s", daemon->num_peers, straddr);
     return -1;
   }
 
   if (peer_exists(daemon, peer)) {
-    airptp_logmsg("PTP peer %s already in list, num_peers %d", straddr, daemon->num_peers);
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "PTP peer %s already in list, num_peers %d", straddr, daemon->num_peers);
     return -1;
   }
 
@@ -387,6 +424,9 @@ daemon_peer_add(struct airptp_daemon *daemon, struct airptp_peer *peer)
     atomic_store_explicit(&slot->delay_req_count, 0, memory_order_relaxed);
     atomic_store_explicit(&slot->pdelay_req_count, 0, memory_order_relaxed);
     atomic_store_explicit(&slot->signaling_count, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->sync_sent, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->announce_sent, 0, memory_order_relaxed);
+    atomic_store_explicit(&slot->send_errors, 0, memory_order_relaxed);
     atomic_store_explicit(&slot->id, peer->id, memory_order_release);
     peer->stats_slot = i;
     break;
@@ -405,7 +445,7 @@ daemon_peer_add(struct airptp_daemon *daemon, struct airptp_peer *peer)
     event_add(daemon->send_sync_timer, &daemon_send_sync_tv);
 
   scope_id = (peer->naddr.sa.sa_family == AF_INET6) ? peer->naddr.sin6.sin6_scope_id : 0;
-  airptp_logmsg("Added peer id %" PRIu32 ", address %s, scope id %u, num_peers %d", peer->id, straddr, scope_id, daemon->num_peers);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Added peer id %" PRIu32 ", address %s, scope id %u, num_peers %d", peer->id, straddr, scope_id, daemon->num_peers);
   return 0;
 }
 
@@ -433,12 +473,12 @@ daemon_peer_del(struct airptp_daemon *daemon, struct airptp_peer *peer)
     }
 
   if (!found) {
-    airptp_logmsg("Can't remove PTP peer, not in our list");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Can't remove PTP peer, not in our list");
     return -1;
   }
 
   daemon->num_peers--;
-  airptp_logmsg("Removed peer id %" PRIu32 ", num_peers %d", peer_id, daemon->num_peers);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Removed peer id %" PRIu32 ", num_peers %d", peer_id, daemon->num_peers);
   return 0;
 }
 
@@ -501,7 +541,7 @@ incoming_cb(int fd, short what, void *arg)
   if (len <= 0 || peer_addr.sa.sa_family == AF_UNSPEC)
     {
       if (len < 0)
-	airptp_logmsg("Service read error: %s", strerror(errno));
+	airptp_logmsg(AIRPTP_SEV_DEBUG, "Service read error: %s", strerror(errno));
       return;
     }
 
@@ -532,7 +572,7 @@ loop_start_signal(enum airptp_error retval, const char *errmsg, int start_fd, st
 
   ret = write(start_fd, &start_result, sizeof(start_result));
   if (ret != sizeof(start_result))
-    airptp_logmsg("Error writing thread start result");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Error writing thread start result");
 }
 
 // Parent thread
@@ -561,13 +601,13 @@ start_stop_cb(int fd, short what, void *arg)
   char buf[1];
 
   if (what != EV_READ) {
-    airptp_logmsg("Starting airptp event loop");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Starting airptp event loop");
     loop_start_signal(AIRPTP_OK, NULL, daemon->start_pipe[1], daemon->info);
     event_add(daemon->start_stop_ev, NULL);
   } else {
-    airptp_logmsg("Stopping airptp event loop");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Stopping airptp event loop");
     if (read(fd, buf, 1) < 0)
-      airptp_logmsg("Unexpected error from start_stop_cb read");
+      airptp_logmsg(AIRPTP_SEV_DEBUG, "Unexpected error from start_stop_cb read");
 
     event_base_loopbreak(daemon->evbase);
   }

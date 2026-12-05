@@ -35,7 +35,7 @@ static struct airptp_handle *ptpd_hdl;
 static bool airptp_create_own_service = false;
 
 static void
-logmsg(const char *fmt, ...)
+logmsg(enum airptp_severity severity, const char *fmt, ...)
 {
   char fmt_newline[1024];
   va_list ap;
@@ -43,7 +43,7 @@ logmsg(const char *fmt, ...)
   snprintf(fmt_newline, sizeof(fmt_newline), "%s\n", fmt);
 
   va_start(ap, fmt);
-  DVPRINTF(E_DBG, L_AIRPLAY, fmt_newline, ap);
+  DVPRINTF(severity == AIRPTP_SEV_INFO ? E_INFO : E_DBG, L_AIRPLAY, fmt_newline, ap);
   va_end(ap);
 }
 
@@ -97,6 +97,9 @@ ptpd_peer_stats_get(uint32_t slave_id, struct ptpd_peer_stats *stats)
   stats->delay_req_count = s.delay_req_count;
   stats->pdelay_req_count = s.pdelay_req_count;
   stats->signaling_count = s.signaling_count;
+  stats->sync_sent = s.sync_sent;
+  stats->announce_sent = s.announce_sent;
+  stats->send_errors = s.send_errors;
   return 0;
 }
 

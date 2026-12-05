@@ -18,9 +18,10 @@ ptpd_errmsg_get(void);
 void
 ptpd_slave_remove(uint32_t slave_id);
 
-// What a slave has sent our ptp service since it was added. Timestamps are
-// CLOCK_MONOTONIC milliseconds, first_delay_req_ms is 0 until a delay request
-// has arrived.
+// What a slave has sent our ptp service since it was added, and what our
+// service sent it: Sync and Announce messages, and sends that failed.
+// Timestamps are CLOCK_MONOTONIC milliseconds, first_delay_req_ms is 0 until a
+// delay request has arrived.
 struct ptpd_peer_stats
 {
   uint64_t added_ms;
@@ -29,6 +30,9 @@ struct ptpd_peer_stats
   uint32_t delay_req_count;
   uint32_t pdelay_req_count;
   uint32_t signaling_count;
+  uint32_t sync_sent;
+  uint32_t announce_sent;
+  uint32_t send_errors;
 };
 
 // Never blocks, safe to call from any thread. Returns -1 if the slave is not

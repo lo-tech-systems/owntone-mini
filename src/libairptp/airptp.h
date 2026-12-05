@@ -15,6 +15,14 @@
 
 struct airptp_handle;
 
+// How the caller should rank a log line. Nearly every line is debugging
+// detail; a line worth seeing at an ordinary log level says so
+enum airptp_severity
+{
+  AIRPTP_SEV_INFO = 0,
+  AIRPTP_SEV_DEBUG = 1,
+};
+
 struct airptp_callbacks
 {
   // Optional - set name of thread
@@ -22,7 +30,7 @@ struct airptp_callbacks
 
   // Debugging
   void (*hexdump)(const char *msg, uint8_t *data, size_t data_len);
-  void (*logmsg)(const char *fmt, ...);
+  void (*logmsg)(enum airptp_severity severity, const char *fmt, ...);
 };
 
 void
@@ -53,6 +61,13 @@ struct airptp_peer_stats
   uint32_t delay_req_count;      // Delay_Req and Pdelay_Req together
   uint32_t pdelay_req_count;
   uint32_t signaling_count;
+
+  // What we sent the peer: Sync (not its Follow_Up) and Announce messages
+  // that left the socket whole, and sends to it of any message on the peer
+  // list that failed or were short
+  uint32_t sync_sent;
+  uint32_t announce_sent;
+  uint32_t send_errors;
 };
 
 int

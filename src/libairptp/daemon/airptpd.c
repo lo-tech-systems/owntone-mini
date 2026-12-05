@@ -99,9 +99,11 @@ logerror(const char *fmt, ...)
 }
 
 static void
-logmsg(const char *fmt, ...)
+logmsg(enum airptp_severity severity, const char *fmt, ...)
 {
   va_list ap;
+
+  (void)severity;
 
   va_start(ap, fmt);
   vprintf(fmt, ap);

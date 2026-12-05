@@ -144,7 +144,7 @@ log_received(const char *name, struct ptp_header *header, uint64_t clock_id, str
 
   int8_t logint = header->logMessageInterval;
 
-  airptp_logmsg("Received %s from clock %" PRIx64 ", logint=%" PRIi8 " with timestamp %" PRIu64 ".%" PRIu32, name, clock_id, logint, tv_sec, tv_nsec);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Received %s from clock %" PRIx64 ", logint=%" PRIi8 " with timestamp %" PRIu64 ".%" PRIu32, name, clock_id, logint, tv_sec, tv_nsec);
 }
 #else
 static void
@@ -216,7 +216,7 @@ log_sent(uint8_t *msg, uint16_t port)
   memcpy(&be64, ((struct ptp_header *)msg)->sourcePortIdentity, sizeof(be64));
   clock_id = be64toh(be64);
 
-  airptp_logmsg("Sent %s to port %hu, clock_id=%" PRIx64 ", ts=%" PRIu64 ".%" PRIu32, name, port, clock_id, tv_sec, tv_nsec);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Sent %s to port %hu, clock_id=%" PRIx64 ", ts=%" PRIu64 ".%" PRIu32, name, port, clock_id, tv_sec, tv_nsec);
 }
 #else
 static void
@@ -576,7 +576,7 @@ delay_msg_handle(struct airptp_daemon *daemon, uint8_t *req, ssize_t req_len, un
   port_set(peer_addr, daemon->general_svc.port);
   len = utils_net_sendto(&daemon->general_svc.socket, &delay_resp, sizeof(delay_resp), peer_addr);
   if (len != sizeof(delay_resp))
-    airptp_logmsg("Incomplete send of struct ptp_pdelay_resp_follow_up_message");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Incomplete send of struct ptp_pdelay_resp_follow_up_message");
 
   log_sent((uint8_t *)&delay_resp, daemon->general_svc.port);
 }
@@ -636,7 +636,7 @@ announce_handle(struct airptp_daemon *daemon, uint8_t *req, ssize_t req_len, uni
 
   int8_t logint = announce.header.logMessageInterval;
 
-  airptp_logmsg("Recevied Announce message from %" PRIx64 ", gm %" PRIx64 ", p1=%u p2=%u, src=%s, class=%u (%s), acc=0x%02X, logint=%" PRIi8,
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Recevied Announce message from %" PRIx64 ", gm %" PRIx64 ", p1=%u p2=%u, src=%s, class=%u (%s), acc=0x%02X, logint=%" PRIi8,
     clock_id, announce.grandmasterIdentity, announce.grandmasterPriority1, announce.grandmasterPriority2, time_source_str, clock_class, clock_class_desc, clock_accuracy, logint);
 
 /*
@@ -668,7 +668,7 @@ pdelay_msg_handle(struct airptp_daemon *daemon, uint8_t *req, ssize_t req_len, u
   port_set(peer_addr, daemon->event_svc.port);
   len = utils_net_sendto(&daemon->event_svc.socket, &resp, sizeof(resp), peer_addr);
   if (len != sizeof(resp))
-    airptp_logmsg("Incomplete send of struct ptp_pdelay_resp_message");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Incomplete send of struct ptp_pdelay_resp_message");
 
   log_sent((uint8_t *)&resp, daemon->event_svc.port);
 
@@ -678,7 +678,7 @@ pdelay_msg_handle(struct airptp_daemon *daemon, uint8_t *req, ssize_t req_len, u
   port_set(peer_addr, daemon->general_svc.port);
   len = utils_net_sendto(&daemon->general_svc.socket, &followup, sizeof(followup), peer_addr);
   if (len != sizeof(followup))
-    airptp_logmsg("Incomplete send of struct ptp_pdelay_resp_follow_up_message");
+    airptp_logmsg(AIRPTP_SEV_DEBUG, "Incomplete send of struct ptp_pdelay_resp_follow_up_message");
 
   log_sent((uint8_t *)&followup, daemon->general_svc.port);
 }
@@ -686,7 +686,7 @@ pdelay_msg_handle(struct airptp_daemon *daemon, uint8_t *req, ssize_t req_len, u
 static int
 tlv_handle_org_subtype_generic(struct airptp_daemon *daemon, const char *org, struct ptp_tlv_org_subtype_map *subtype, uint8_t *data, size_t len)
 {
-  airptp_logmsg("Received '%s' TLV org extension, subtype '%s', length %zu", org, subtype->name, len);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Received '%s' TLV org extension, subtype '%s', length %zu", org, subtype->name, len);
   return 0;
 }
 
@@ -696,7 +696,7 @@ tlv_handle_org_subtype_message_internal(struct airptp_daemon *daemon, const char
   if (len < 6)
     return -1;
 
-  airptp_logmsg("Ignoring PTP signaling linkDelayInterval=%hhd, timeSyncInterval=%hhd, announceInterval=%hhd", data[0], data[1], data[2]);
+  airptp_logmsg(AIRPTP_SEV_DEBUG, "Ignoring PTP signaling linkDelayInterval=%hhd, timeSyncInterval=%hhd, announceInterval=%hhd", data[0], data[1], data[2]);
   return 0;
 }
 
@@ -909,13 +909,15 @@ peers_msg_send(struct airptp_daemon *daemon, void *msg, size_t msg_len, struct a
     port_set(&naddr, svc->port);
     len = utils_net_sendto(&svc->socket, msg, msg_len, &naddr);
     if (len < 0) {
-      airptp_logmsg("Error sending PTP msg %02x: %s", msg_bin[0], strerror(errno));
+      airptp_logmsg(AIRPTP_SEV_DEBUG, "Error sending PTP msg %02x: %s", msg_bin[0], strerror(errno));
       peer->is_active = false; // Will be removed deferred by peers_prune()
     }
     else if (len != msg_len)
-      airptp_logmsg("Incomplete send of msg %02x", msg_bin[0]);
+      airptp_logmsg(AIRPTP_SEV_DEBUG, "Incomplete send of msg %02x", msg_bin[0]);
     else
       log_sent(msg_bin, svc->port);
+
+    daemon_peer_sent(daemon, peer, msg_bin[0] & 0x0F, len == msg_len);
   }
 }
 
