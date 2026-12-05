@@ -65,7 +65,7 @@ The names the JSON API sends, with the `field` where there is one:
 | ------ | ------- | ------- | ---- |
 | 400 | `unknown_endpoint` | | The path or method is not one listed here |
 | 400 | `invalid_body` | | The body is missing or not a JSON object |
-| 400 | `invalid_value` | `value`, `volume`, `pin`, `mode`, `format`, `outputs`, `item_id`, `position` | The named field has a value that is not accepted (a wrong type, out of range, or not one of the allowed values). The settings endpoint adds a `message` |
+| 400 | `invalid_value` | `value`, `volume`, `pin`, `mode`, `format`, `artwork_url`, `outputs`, `item_id`, `position` | The named field has a value that is not accepted (a wrong type, out of range, or not one of the allowed values). The settings endpoint adds a `message` |
 | 400 | `missing_field` | `outputs` | A required field is absent |
 | 400 | `invalid_output_id` | | The output id in the path is not a number |
 | 400 | `unknown_output` | | No output has that id |
@@ -162,28 +162,28 @@ PUT /api/metadata
 | title | string | Track title |
 | artist | string | Artist name |
 | album | string | Album name |
-| artwork_url | string | Local artwork path as `file:/absolute/path.jpg` or `.png` |
+| artwork_url | string | Only `pipe-pict://current`, the picture the pipe input holds in memory. Any other value is refused |
 
 All fields are optional; omitted fields are not changed.
 
-This endpoint reads the file straight from disk, unlike the pipe metadata
-path (which carries artwork as bytes and keeps them in memory for the
-session). If used, the file should already respect the same size contract as
-the pipe path, at most about 48 KB, since that is the size an AirPlay
-receiver is known to render reliably. This endpoint does not resize or
-re-encode what it is given.
+`artwork_url` may only name the picture the pipe metadata holds in memory,
+`pipe-pict://current`; a file path is refused with `400`
+`{"error": "invalid_value", "field": "artwork_url"}`. Artwork comes from the
+pipe metadata path, which carries it as bytes and keeps them in memory for the
+session.
 
 **Response**
 
 Returns HTTP `204 No Content` on success, or HTTP `400 Bad Request` if the body
-is missing or is not valid JSON.
+is missing, is not valid JSON, or names an `artwork_url` other than the one
+above.
 
 **Example**
 
 ```shell
 curl -X PUT "http://localhost:3689/api/metadata" \
      -H "Content-Type: application/json" \
-     -d '{"title":"My Track","artist":"My Artist","album":"My Album","artwork_url":"file:/var/music/cover.jpg"}'
+     -d '{"title":"My Track","artist":"My Artist","album":"My Album"}'
 ```
 
 ## Outputs

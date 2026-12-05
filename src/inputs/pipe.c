@@ -503,10 +503,6 @@ parse_volume(struct pipe_metadata_prepared *prepared, const char *volume)
   return -1;
 }
 
-// Sentinel artwork_url that tells artwork.c to serve the picture from the
-// in-RAM store below (pipe_metadata_artwork_get()) instead of opening a
-// file. Private contract between this module and artwork.c.
-#define PIPE_ARTWORK_SENTINEL_URL "pipe-pict://current"
 
 static int
 parse_picture(struct pipe_metadata_prepared *prepared, uint8_t *data, int data_len)
@@ -555,7 +551,7 @@ parse_picture(struct pipe_metadata_prepared *prepared, uint8_t *data, int data_l
 
   DPRINTF(E_DBG, L_PLAYER, "Stored pipe artwork in memory (%d bytes)\n", data_len);
 
-  m->artwork_url = strdup(PIPE_ARTWORK_SENTINEL_URL);
+  m->artwork_url = strdup(INPUT_PIPE_ARTWORK_URL);
 
   return 9;
 
@@ -1573,8 +1569,8 @@ play(struct input_source *source)
 
 // Appends a copy of the current pipe artwork (if any) to evbuf and returns
 // its ART_FMT_* format, or -1 if there is no picture stored. Called from
-// artwork.c when a queue item's artwork_url is the pipe sentinel
-// (PIPE_ARTWORK_SENTINEL_URL). The store is never invalidated out from under
+// artwork.c when a queue item's artwork_url is INPUT_PIPE_ARTWORK_URL. The
+// store is never invalidated out from under
 // the caller -- it lives in RAM for the session and is only ever replaced
 // (by a new picture) or freed (at teardown), both under prepared.lock, so
 // there is nothing here for a caller to retry.

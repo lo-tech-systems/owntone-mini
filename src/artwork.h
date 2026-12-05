@@ -3,10 +3,9 @@
  *
  * The upstream airplay.c and raop.c call artwork_get_by_queue_item_id().
  * In the full OwnTone build this function queries the SQLite artwork cache;
- * in owntone-minimal artwork normally lives in the pipe input's in-RAM
- * picture store and is served from there. A "file:" URI in
- * queue_item->artwork_url is also supported, read directly from disk, for
- * any other producer of queue artwork.
+ * in owntone-minimal artwork lives in the pipe input's in-RAM
+ * picture store and is served from there; an artwork_url that does not name
+ * that store is not served.
  *
  * Minimal replacement for the OwnTone module of the same name, written for
  * owntone-mini.

@@ -1162,7 +1162,7 @@ jsonapi_reply_player_stop(struct httpd_request *hreq)
  * PUT /api/metadata
  *
  * Update the current track metadata and push it to all active AirPlay outputs.
- * Body: {"title":"...", "artist":"...", "album":"...", "artwork_url":"file:/path"}
+ * Body: {"title":"...", "artist":"...", "album":"...", "artwork_url":"pipe-pict://current"}
  * All fields are optional.
  */
 static int
@@ -1197,6 +1197,14 @@ jsonapi_reply_metadata_put(struct httpd_request *hreq)
   artist      = jparse_str_from_obj(request, "artist");
   album       = jparse_str_from_obj(request, "album");
   artwork_url = jparse_str_from_obj(request, "artwork_url");
+
+  // The only artwork there is is the picture the pipe input holds in memory;
+  // a path is not read
+  if (artwork_url && strcmp(artwork_url, INPUT_PIPE_ARTWORK_URL) != 0)
+    {
+      jparse_free(request);
+      return jsonapi_reply_error_field(hreq, HTTP_BADREQUEST, "invalid_value", "artwork_url");
+    }
 
   qi.title       = title       ? (char *)title       : NULL;
   qi.artist      = artist      ? (char *)artist      : NULL;

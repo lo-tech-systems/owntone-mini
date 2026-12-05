@@ -258,11 +258,16 @@ input_config_reload(void);
 int
 pipe_path_validate(const char *path);
 
+// The artwork_url that names the picture the pipe input holds in memory. It is
+// the only artwork_url there is: nothing is read from a path.
+#define INPUT_PIPE_ARTWORK_URL "pipe-pict://current"
+
 /*
  * Appends a copy of the pipe input's current in-memory artwork picture (set
  * by the most recent Shairport PICT metadata item, if any) to evbuf.
  * Returns the ART_FMT_* constant for the picture, or -1 if there is none.
- * Used by artwork.c to serve the pipe input's private sentinel artwork_url.
+ * Used by artwork.c to serve the queue item whose artwork_url is
+ * INPUT_PIPE_ARTWORK_URL.
  */
 int
 pipe_metadata_artwork_get(struct evbuffer *evbuf);

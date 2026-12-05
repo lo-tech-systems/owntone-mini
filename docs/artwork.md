@@ -1,21 +1,21 @@
 # Artwork
 
 This build has no music library, artwork cache or online artwork lookup.
-Cover artwork comes from one of two places, and is sent to AirPlay receivers
+Cover artwork comes from the pipe metadata only, and is sent to AirPlay receivers
 when the track information is pushed to them.
 
 ## Where artwork comes from
 
-- **Pipe metadata (normal case).** A `PICT` item on the metadata pipe carries a
+- **Pipe metadata.** A `PICT` item on the metadata pipe carries a
   JPEG or PNG picture. The server keeps the bytes in memory for the current
   session, never on disk, and replaces them when a new picture arrives. See
   [Pipe input](inputs/pipe.md#artwork) for the format, size limits and
   bundling of updates.
-- **`PUT /api/metadata`.** The `artwork_url` parameter names a local `.jpg`,
-  `.jpeg` or `.png` file as `file:/absolute/path`. The file is read from disk
-  each time artwork is needed. See [Metadata](json-api.md#metadata).
+- **`PUT /api/metadata`.** The `artwork_url` parameter may name only the picture
+  already held in memory from the pipe metadata (`pipe-pict://current`); a file
+  path is refused. See [Metadata](json-api.md#metadata).
 
-If the current item has neither, no artwork is sent. The image is passed on
+If there is no picture, no artwork is sent. The image is passed on
 as it is: it is not resized or converted, so keep it to about 48 KB.
 
 ## How artwork reaches receivers
