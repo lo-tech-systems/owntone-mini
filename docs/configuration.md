@@ -143,6 +143,10 @@ CPU on a dedicated encode thread. A new buffered output is refused rather than
 started if it would push the total cost over budget, so that outputs that are
 already playing are never starved.
 
+Costs: the 5.1 upmix 6, stereo AAC 3, ALAC 24-bit and the static 5.1 pan 2. A
+two-core small board has a budget of 6, which admits two stereo AAC outputs, or
+one beside the single ALAC 24-bit master a HomePod pair uses.
+
 `0` (auto) scores the host's core count and clock speed at startup and derives
 a budget from that. Set a positive value to override the computed budget, for
 example if the detected value is too conservative or too generous for your

@@ -223,11 +223,30 @@
 // this far ahead, or the receiver would be asked to play in the past
 #define AIRPLAY_BUFFERED_ANCHOR_MIN_AHEAD_MS  500
 
-// Admission weights per buffered kind, in abstract cost units. The decode
-// upmix (6ch surround filter + 6ch AAC) dominates measured CPU on Cortex-A53;
-// the other kinds are a fraction of a core each.
+// Admission weights per buffered kind, in abstract units against the budget
+// encoder_budget_compute() sets (6 on a two-core small-core board). The 5.1
+// decode upmix (surround filter plus 6-channel AAC) dominates measured CPU.
+// Stereo AAC was measured at a third to a half of one small core, about ten
+// times ALAC24: at 3 of 6 two stereo AAC encoders are admitted and a third
+// refused, and one AAC fits beside the one ALAC24 master a pair uses.
 #define ENCODER_COST_SURROUND_UPMIX 6
-#define ENCODER_COST_DEFAULT        2   // AAC stereo, ALAC24, static pan
+#define ENCODER_COST_AAC_STEREO     3   // AAC stereo at 48 or 44.1 kHz
+#define ENCODER_COST_DEFAULT        2   // ALAC24, static pan
+
+static int
+encoder_cost_for_kind(enum airplay_buffered_kind kind)
+{
+  switch (kind)
+    {
+      case AIRPLAY_BUFFERED_KIND_SURROUND_UPMIX:
+	return ENCODER_COST_SURROUND_UPMIX;
+      case AIRPLAY_BUFFERED_KIND_AAC_STEREO:
+      case AIRPLAY_BUFFERED_KIND_AAC44_STEREO:
+	return ENCODER_COST_AAC_STEREO;
+      default:
+	return ENCODER_COST_DEFAULT;
+    }
+}
 
 #define AIRPLAY_MD_DELAY_STARTUP      15360
 #define AIRPLAY_MD_DELAY_SWITCH       (AIRPLAY_MD_DELAY_STARTUP * 2)
@@ -1714,7 +1733,7 @@ master_session_free(struct airplay_master_session *ams)
   // ams freed on an error path was never charged and this is a no-op for it.
   if (ams->buffered_kind != AIRPLAY_BUFFERED_KIND_NONE)
     {
-      int cost = (ams->buffered_kind == AIRPLAY_BUFFERED_KIND_SURROUND_UPMIX) ? ENCODER_COST_SURROUND_UPMIX : ENCODER_COST_DEFAULT;
+      int cost = encoder_cost_for_kind(ams->buffered_kind);
       encoder_cost_in_use -= cost;
     }
 
@@ -1828,7 +1847,7 @@ master_session_make(struct media_quality *quality, bool use_ptp, enum airplay_bu
   // the next activation without a restart.
   if (buffered)
     {
-      cost = (kind == AIRPLAY_BUFFERED_KIND_SURROUND_UPMIX) ? ENCODER_COST_SURROUND_UPMIX : ENCODER_COST_DEFAULT;
+      cost = encoder_cost_for_kind(kind);
       budget = config_get_int("buffered_encoder_budget", 0);
       if (budget <= 0)
         budget = encoder_cost_budget;
@@ -2723,9 +2742,10 @@ session_make(struct output_device *device, int callback_id)
       {
         // The uncompressed-audio preference extends to the buffered
         // transport: a receiver that advertises the lossless ALAC
-        // bufferStream gets it instead of AAC (which is also far cheaper
-        // to encode); receivers without it keep AAC rather than falling
-        // to the realtime path.
+        // bufferStream gets it instead of AAC. ALAC is also about ten times
+        // cheaper to encode than stereo AAC on a small core; AAC's only
+        // advantage is bandwidth. Receivers without it keep AAC rather than
+        // falling to the realtime path.
         if (config_get_bool("uncompressed_alac", false)
             && (device->buffered_modes & OUTPUT_MODE_AIRPLAY2_BUFFERED_24))
           kind = AIRPLAY_BUFFERED_KIND_ALAC24;
