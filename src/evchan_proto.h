@@ -47,6 +47,7 @@ enum evchan_proto_cap
   EVCHAN_CAP_START_VOLUME     = (1 << 4),
   EVCHAN_CAP_MUTE             = (1 << 5),
   EVCHAN_CAP_OUTPUT_STATE     = (1 << 6),
+  EVCHAN_CAP_RECOVERY         = (1 << 7),
 };
 
 enum evchan_proto_event_kind
@@ -72,6 +73,8 @@ struct evchan_output_state
   bool pin_pending;
   // Members of the row's group not playing while another is
   int members_missing;
+  // What the daemon will do next about a failed member: "none", "waiting" or "exhausted"
+  const char *retry_state;
 };
 
 enum evchan_proto_msg_type

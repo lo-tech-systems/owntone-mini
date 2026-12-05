@@ -69,7 +69,7 @@
 
 // What this build can report. Grows as the kinds of message are implemented.
 #define EVCHAN_CAPS             (EVCHAN_CAP_CHANGED | EVCHAN_CAP_RECEIVER_COMMAND | EVCHAN_CAP_DEVICE_VOLUME | EVCHAN_CAP_INCLUDE_TV | EVCHAN_CAP_START_VOLUME | EVCHAN_CAP_MUTE \
-                                 | EVCHAN_CAP_OUTPUT_STATE)
+                                 | EVCHAN_CAP_OUTPUT_STATE | EVCHAN_CAP_RECOVERY)
 
 struct evchan_conn
 {

@@ -32,6 +32,7 @@ static const struct { unsigned bit; const char *name; } cap_names[] =
   { EVCHAN_CAP_START_VOLUME,     "start_volume" },
   { EVCHAN_CAP_MUTE,             "mute" },
   { EVCHAN_CAP_OUTPUT_STATE,     "output_state" },
+  { EVCHAN_CAP_RECOVERY,         "recovery" },
 };
 
 // Takes the object, returns its text and releases it
@@ -172,6 +173,7 @@ evchan_proto_output_state_json(uint64_t seq, const char *speaker_id, const char 
   json_object_object_add(obj, "volume", json_object_new_int(st->volume));
   json_object_object_add(obj, "pin_pending", json_object_new_boolean(st->pin_pending));
   json_object_object_add(obj, "members_missing", json_object_new_int(st->members_missing));
+  json_object_object_add(obj, "retry_state", json_object_new_string(st->retry_state));
   json_object_object_add(obj, "at_ms", json_object_new_int64((int64_t)at_ms));
 
   return object_finish(obj);

@@ -2121,6 +2121,7 @@ speaker_announce(struct output_device *device)
       st.volume = info.absvol;
       st.pin_pending = info.pin_pending;
       st.members_missing = info.members_missing;
+      st.retry_state = output_recovery_state_name(info.retry_state);
 
       evchan_event_output_state(row->id, device->id, info.name, &st);
     }
@@ -3651,6 +3652,40 @@ speaker_group_sibling_held(struct output_device *device)
   return false;
 }
 
+// What the row's retry reads: the worst member's state in the order none <
+// waiting < exhausted, the earliest due time among the waiting members, and
+// that member's attempt (the exhausted member's when exhausted wins). A
+// device in no group reads its own
+static void
+speaker_group_retry(struct output_device *device, enum output_recovery_state *state, int *due_ms, int *attempt)
+{
+  struct output_device *cur;
+  const char *group_id;
+  uint64_t now = monotonic_ms();
+  uint64_t due;
+
+  *state = RECOVERY_IDLE;
+  *due_ms = 0;
+  *attempt = 0;
+
+  group_id = outputs_device_group_id(device);
+  for (cur = outputs_list(); cur; cur = cur->next)
+    {
+      const char *cur_gid = outputs_device_group_id(cur);
+
+      if (cur != device && (!group_id || !cur_gid || strcmp(cur_gid, group_id) != 0))
+	continue;
+      if (cur->recovery.state < *state)
+	continue;
+      due = (cur->recovery.state == RECOVERY_WAITING && cur->recovery.due_ms > now) ? cur->recovery.due_ms - now : 0;
+      if (cur->recovery.state == *state && *state == RECOVERY_WAITING && *attempt && due >= (uint64_t)*due_ms)
+	continue;
+      *state = cur->recovery.state;
+      *due_ms = (int)due;
+      *attempt = (int)cur->recovery.attempt;
+    }
+}
+
 // Whether a hold of the row would be accepted: a member of its group that
 // carries audio has a session that can be held
 static bool
@@ -3724,6 +3759,7 @@ device_to_speaker_info(struct player_speaker_info *spk, struct output_device *de
   spk->last_failure = device->last_failure;
   spk->held = speaker_group_held(device);
   spk->holdable = speaker_group_holdable(device);
+  speaker_group_retry(device, &spk->retry_state, &spk->retry_due_ms, &spk->retry_attempt);
 
   row = outputs_device_row(device);
   spk->row_id = row->id;

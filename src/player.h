@@ -59,6 +59,13 @@ struct player_speaker_info {
   bool held;
   bool holdable;
 
+  // What the daemon will do next about a failed speaker of the row: nothing,
+  // a retry armed to begin in retry_due_ms (the retry_attempt'th since the
+  // budget was last reset), or nothing because the retries are spent
+  enum output_recovery_state retry_state;
+  int retry_due_ms;
+  int retry_attempt;
+
   // The supervisor muted the speakers the row stands for: absvol is the level
   // they return to
   bool muted;

@@ -494,11 +494,14 @@ jsonapi_reply_config(struct httpd_request *hreq)
   // /api/outputs/{id} takes muted and the output rows carry it;
   // "async_outputs" means speaker writes answer without waiting for the
   // speaker, whose outcome follows as its state; "output_state" means the
-  // event channel sends every speaker transition as an output_state event
+  // event channel sends every speaker transition as an output_state event;
+  // "recovery" means the output rows carry session.retry and output_state
+  // events carry retry_state
   CHECK_NULL(L_WEB, japi_features = json_object_new_array());
   json_object_array_add(japi_features, json_object_new_string("mute"));
   json_object_array_add(japi_features, json_object_new_string("async_outputs"));
   json_object_array_add(japi_features, json_object_new_string("output_state"));
+  json_object_array_add(japi_features, json_object_new_string("recovery"));
   json_object_object_add(jreply, "api_features", japi_features);
 
   CHECK_ERRNO(L_WEB, evbuffer_add_printf(hreq->out_body, "%s", json_object_to_json_string(jreply)));
@@ -563,11 +566,18 @@ static json_object *
 speaker_session_to_json(struct player_speaker_info *spk)
 {
   json_object *session = json_object_new_object();
+  json_object *retry;
 
   json_object_object_add(session, "state", json_object_new_string(output_phase_name(spk->phase)));
   json_object_object_add(session, "failure", json_object_new_string(output_failure_name(spk->last_failure)));
   json_object_object_add(session, "held", json_object_new_boolean(spk->held));
   json_object_object_add(session, "holdable", json_object_new_boolean(spk->holdable));
+
+  retry = json_object_new_object();
+  json_object_object_add(retry, "state", json_object_new_string(output_recovery_state_name(spk->retry_state)));
+  json_object_object_add(retry, "due_ms", json_object_new_int(spk->retry_due_ms));
+  json_object_object_add(retry, "attempt", json_object_new_int(spk->retry_attempt));
+  json_object_object_add(session, "retry", retry);
 
   return session;
 }

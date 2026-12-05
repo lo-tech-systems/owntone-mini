@@ -147,7 +147,7 @@ array_len(json_object *obj, const char *key)
 /* ------------------------------ Server messages --------------------------- */
 
 #define ALL_CAPS (EVCHAN_CAP_CHANGED | EVCHAN_CAP_RECEIVER_COMMAND | EVCHAN_CAP_DEVICE_VOLUME | EVCHAN_CAP_INCLUDE_TV | EVCHAN_CAP_START_VOLUME | EVCHAN_CAP_MUTE \
-                  | EVCHAN_CAP_OUTPUT_STATE)
+                  | EVCHAN_CAP_OUTPUT_STATE | EVCHAN_CAP_RECOVERY)
 
 static void
 hello_has_protocol_and_all_capabilities(void)
@@ -162,7 +162,7 @@ hello_has_protocol_and_all_capabilities(void)
   CHECK(str_is(obj, "version", "1.6.0"));
   CHECK(str_is(obj, "boot", "3f9a1c2e77b04d15"));
   CHECK(int_is(obj, "uptime_ms", 1843));
-  CHECK(array_len(obj, "capabilities") == 7);
+  CHECK(array_len(obj, "capabilities") == 8);
   CHECK(array_has(obj, "capabilities", "changed"));
   CHECK(array_has(obj, "capabilities", "receiver_command"));
   CHECK(array_has(obj, "capabilities", "device_volume"));
@@ -170,8 +170,10 @@ hello_has_protocol_and_all_capabilities(void)
   CHECK(array_has(obj, "capabilities", "start_volume"));
   CHECK(array_has(obj, "capabilities", "mute"));
   CHECK(array_has(obj, "capabilities", "output_state"));
+  CHECK(array_has(obj, "capabilities", "recovery"));
   CHECK(strcmp(json_object_get_string(json_object_array_get_idx(member(obj, "capabilities"), 5)), "mute") == 0);
   CHECK(strcmp(json_object_get_string(json_object_array_get_idx(member(obj, "capabilities"), 6)), "output_state") == 0);
+  CHECK(strcmp(json_object_get_string(json_object_array_get_idx(member(obj, "capabilities"), 7)), "recovery") == 0);
   CHECK(int_is(obj, "ping_interval_ms", 10000));
   CHECK(int_is(obj, "idle_close_ms", 30000));
   CHECK(int_is(obj, "max_line", 4096));
@@ -202,9 +204,9 @@ static void
 output_state_json(void)
 {
   static const char *order[] = { "type", "seq", "kind", "speaker", "state", "reason", "member_state", "member_reason",
-                                 "selected", "held", "holdable", "muted", "volume", "pin_pending", "members_missing", "at_ms" };
-  struct evchan_output_state st = { "streaming", "none", "connecting", "none", true, false, true, false, 42, false, 1 };
-  struct evchan_output_state st2 = { "password", "pin_invalid", "password", "pin_invalid", false, true, false, true, 0, true, 0 };
+                                 "selected", "held", "holdable", "muted", "volume", "pin_pending", "members_missing", "retry_state", "at_ms" };
+  struct evchan_output_state st = { "streaming", "none", "connecting", "none", true, false, true, false, 42, false, 1, "none" };
+  struct evchan_output_state st2 = { "password", "pin_invalid", "password", "pin_invalid", false, true, false, true, 0, true, 0, "exhausted" };
   json_object *obj;
   json_object *speaker;
   char longname[256];
@@ -231,6 +233,7 @@ output_state_json(void)
   CHECK(int_is(obj, "volume", 42));
   CHECK(member(obj, "pin_pending") && !json_object_get_boolean(member(obj, "pin_pending")));
   CHECK(int_is(obj, "members_missing", 1));
+  CHECK(str_is(obj, "retry_state", "none"));
   CHECK(int_is(obj, "at_ms", 5532104));
 
   // Member order as written
@@ -253,6 +256,7 @@ output_state_json(void)
   CHECK(json_object_get_boolean(member(obj, "pin_pending")) && !json_object_get_boolean(member(obj, "selected")));
   CHECK(int_is(obj, "volume", 0));
   CHECK(int_is(obj, "members_missing", 0));
+  CHECK(str_is(obj, "retry_state", "exhausted"));
   json_object_put(obj);
 
   // A name of 255 bytes is sent whole
