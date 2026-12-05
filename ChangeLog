@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Version 1.6.2 - 2026-12-05
 
 - changed: owntone-mini keeps only the libraries its audio path uses locked in
   memory, not every library the system FFmpeg pulls in: about 22 MiB less
