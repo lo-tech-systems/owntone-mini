@@ -3493,9 +3493,14 @@ buffered_frame_send(struct airplay_master_session *ams, uint8_t *buf, int len)
       if (ams->buffered_marker_pending)
 	DPRINTF(E_INFO, L_AIRPLAY, "First buffered frame to '%s': seq %u, rtptime %u, len %d\n",
 	        session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, len);
-      else if ((ams->buffered_seqnum % 250) == 0)
-	DPRINTF(E_DBG, L_AIRPLAY, "Buffered stream to '%s': seq %u, rtptime %u, send queue %zu bytes\n",
-	        session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, airplay_buffered_pending(session->buffered));
+      else if ((ams->buffered_seqnum % 250) == 0 && logger_wants(E_DBG, L_AIRPLAY))
+	{
+	  char diag[160];
+
+	  airplay_buffered_describe(session->buffered, diag, sizeof(diag));
+	  DPRINTF(E_DBG, L_AIRPLAY, "Buffered stream to '%s': seq %u, rtptime %u, send queue %zu bytes, %s\n",
+	          session->devname, ams->buffered_seqnum & 0x7fffff, ams->buffered_rtptime, airplay_buffered_pending(session->buffered), diag);
+	}
 
       wrote = true;
     }

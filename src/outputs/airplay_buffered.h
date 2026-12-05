@@ -54,6 +54,35 @@ airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame,
 size_t
 airplay_buffered_pending(struct airplay_buffered_stream *bs);
 
+// The kernel's view of the data socket, from getsockopt(TCP_INFO)
+struct airplay_tcp_info
+{
+  uint32_t unacked;        // Segments sent and not yet acknowledged
+  uint32_t notsent_bytes;  // Bytes the kernel holds that it has not sent yet
+  bool notsent_known;      // False on a kernel that does not report notsent_bytes
+  uint32_t rtt_us;
+  uint32_t total_retrans;
+  uint32_t snd_cwnd;       // Segments
+};
+
+// Fills *ti from the stream's socket. -1 when the link is not up or the kernel
+// refuses. One getsockopt(): for log lines and a periodic tick, never for the
+// frame path.
+int
+airplay_buffered_tcp_info(struct airplay_buffered_stream *bs, struct airplay_tcp_info *ti);
+
+// Lower bound on how long the oldest queued byte has waited, 0 when nothing is
+// queued. now_ms is on the clock airplay_buffered.c's monotonic_ms() reads.
+uint32_t
+airplay_buffered_queue_age_ms(struct airplay_buffered_stream *bs, uint64_t now_ms);
+
+// Writes "queue age %u ms, tcp unacked %u notsent %u rtt %u us retrans %u
+// cwnd %u" into buf; notsent reads "n/a" when the kernel does not report it,
+// and the whole tcp part reads "tcp unavailable" when TCP_INFO cannot be read.
+// Never fails. For the queue and cap log lines.
+void
+airplay_buffered_describe(struct airplay_buffered_stream *bs, char *buf, size_t size);
+
 // Closes the socket and frees all resources owned by bs.
 void
 airplay_buffered_stop(struct airplay_buffered_stream *bs);

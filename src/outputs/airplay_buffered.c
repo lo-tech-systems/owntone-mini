@@ -23,18 +23,26 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
 #include <time.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+
+#ifdef __linux__
+# include <linux/tcp.h>  // struct tcp_info with tcpi_notsent_bytes, which glibc's own header may lack
+#endif
 
 #include <event2/event.h>
 #include <event2/buffer.h>
 #include <gcrypt.h>
 
 #include "airplay_buffered.h"
+#include "queue_age.h"
 #include "airplay_crypto.h"
 #include "misc.h"
 #include "logger.h"
@@ -92,6 +100,12 @@ struct airplay_buffered_stream
   gcry_cipher_hd_t cipher_hd;
   uint32_t format_id;
   uint64_t nonce_counter;
+
+  // Bytes ever appended to outbuf. Less what is still in outbuf, it is the
+  // bytes handed to the socket; with the ring it bounds how long the oldest
+  // queued byte has waited. Read by the log lines only
+  uint64_t queued_total;
+  struct queue_age age;
 
   enum airplay_buffered_link link;
   uint64_t connect_start_ms;
@@ -324,6 +338,7 @@ airplay_buffered_start(struct airplay_buffered_stream **bs, struct event_base *e
   stream->format_id = format_id;
   stream->link = AIRPLAY_BUFFERED_LINK_CONNECTING;
   stream->connect_start_ms = monotonic_ms();
+  queue_age_init(&stream->age);
   stream->connect_cb = connect_cb;
   stream->connect_cb_arg = connect_cb_arg;
 
@@ -387,6 +402,7 @@ airplay_buffered_start(struct airplay_buffered_stream **bs, struct event_base *e
 int
 airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame, size_t len, uint32_t seqnum, uint32_t rtptime, bool marker)
 {
+  size_t before;
   int ret;
 
   if (!bs || bs->link != AIRPLAY_BUFFERED_LINK_UP)
@@ -397,11 +413,17 @@ airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame,
   // sees the -1 and tears the session down (deferred_session_failure).
   if (evbuffer_get_length(bs->outbuf) > AIRPLAY_BUFFERED_MAX_QUEUE_BYTES)
     {
-      DPRINTF(E_LOG, L_AIRPLAY, "AirPlay buffered send backlog %zu bytes exceeds cap %d; receiver not draining, failing session\n",
-	      evbuffer_get_length(bs->outbuf), AIRPLAY_BUFFERED_MAX_QUEUE_BYTES);
+      char diag[160];
+
+      // Read while the link is still up, so the socket can be asked
+      airplay_buffered_describe(bs, diag, sizeof(diag));
+      DPRINTF(E_LOG, L_AIRPLAY, "AirPlay buffered send backlog %zu bytes exceeds cap %d; receiver not draining, failing session (%s)\n",
+	      evbuffer_get_length(bs->outbuf), AIRPLAY_BUFFERED_MAX_QUEUE_BYTES, diag);
       bs->link = AIRPLAY_BUFFERED_LINK_DOWN;
       return -1;
     }
+
+  before = evbuffer_get_length(bs->outbuf);
 
   ret = frame_encrypt_and_queue(bs, frame, len, seqnum, rtptime, marker);
   if (ret < 0)
@@ -409,6 +431,9 @@ airplay_buffered_write(struct airplay_buffered_stream *bs, const uint8_t *frame,
       bs->link = AIRPLAY_BUFFERED_LINK_DOWN;
       return -1;
     }
+
+  bs->queued_total += evbuffer_get_length(bs->outbuf) - before;
+  queue_age_note(&bs->age, bs->queued_total, bs->queued_total - evbuffer_get_length(bs->outbuf), monotonic_ms());
 
   event_add(bs->writeev, NULL);
 
@@ -422,6 +447,69 @@ airplay_buffered_pending(struct airplay_buffered_stream *bs)
     return 0;
 
   return evbuffer_get_length(bs->outbuf);
+}
+
+int
+airplay_buffered_tcp_info(struct airplay_buffered_stream *bs, struct airplay_tcp_info *ti)
+{
+#ifdef TCP_INFO
+  struct tcp_info info;
+  socklen_t len = sizeof(info);
+
+  if (!bs || bs->link != AIRPLAY_BUFFERED_LINK_UP)
+    return -1;
+
+  memset(&info, 0, sizeof(info));
+  if (getsockopt(bs->fd, IPPROTO_TCP, TCP_INFO, &info, &len) < 0)
+    return -1;
+
+  ti->unacked = info.tcpi_unacked;
+  ti->rtt_us = info.tcpi_rtt;
+  ti->total_retrans = info.tcpi_total_retrans;
+  ti->snd_cwnd = info.tcpi_snd_cwnd;
+  // The kernel fills as much of the struct as it knows and says how much
+  ti->notsent_known = (len >= offsetof(struct tcp_info, tcpi_notsent_bytes) + sizeof(info.tcpi_notsent_bytes));
+  ti->notsent_bytes = ti->notsent_known ? info.tcpi_notsent_bytes : 0;
+
+  return 0;
+#else
+  (void)bs;
+  (void)ti;
+  return -1;
+#endif
+}
+
+uint32_t
+airplay_buffered_queue_age_ms(struct airplay_buffered_stream *bs, uint64_t now_ms)
+{
+  if (!bs)
+    return 0;
+
+  return queue_age_ms(&bs->age, bs->queued_total - evbuffer_get_length(bs->outbuf), now_ms);
+}
+
+void
+airplay_buffered_describe(struct airplay_buffered_stream *bs, char *buf, size_t size)
+{
+  struct airplay_tcp_info ti;
+  char notsent[16];
+  uint32_t age_ms;
+
+  age_ms = airplay_buffered_queue_age_ms(bs, monotonic_ms());
+
+  if (airplay_buffered_tcp_info(bs, &ti) < 0)
+    {
+      snprintf(buf, size, "queue age %" PRIu32 " ms, tcp unavailable", age_ms);
+      return;
+    }
+
+  if (ti.notsent_known)
+    snprintf(notsent, sizeof(notsent), "%" PRIu32, ti.notsent_bytes);
+  else
+    snprintf(notsent, sizeof(notsent), "n/a");
+
+  snprintf(buf, size, "queue age %" PRIu32 " ms, tcp unacked %" PRIu32 " notsent %s rtt %" PRIu32 " us retrans %" PRIu32 " cwnd %" PRIu32,
+           age_ms, ti.unacked, notsent, ti.rtt_us, ti.total_retrans, ti.snd_cwnd);
 }
 
 void
