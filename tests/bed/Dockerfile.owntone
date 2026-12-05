@@ -2,7 +2,8 @@
 # dependencies are the installer's (autostream installer/lib/owntone.sh); avahi
 # and dbus run inside the container so owntone-mini sees only the bed's
 # receivers. CFLAGS is a build argument so the same image builds plain (-Ofast,
-# as shipped) or with coverage (--coverage -O0).
+# as shipped) or with coverage (--coverage -O0 -fprofile-update=atomic: the
+# daemon is threaded, and lcov refuses the negative counts plain updates give).
 FROM debian:trixie
 
 ARG CFLAGS="-Ofast"
@@ -25,7 +26,10 @@ RUN autoreconf -i \
     && make -j4 \
     && make install
 
+# A coverage build writes its .gcda files beside the objects when owntone-mini
+# exits, as the owntone user it has dropped to, so that user owns the tree
 RUN (id owntone >/dev/null 2>&1 || useradd --system --no-create-home owntone) \
+    && case "${CFLAGS}" in *--coverage*) chown -R owntone /src;; esac \
     && mkdir -p /run/owntone-mini /run/autostream-pipes /var/log \
     && sed -i 's/^#\?enable-dbus=.*/enable-dbus=yes/; s/^#\?use-ipv6=.*/use-ipv6=no/' /etc/avahi/avahi-daemon.conf
 

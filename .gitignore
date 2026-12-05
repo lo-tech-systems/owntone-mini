@@ -57,3 +57,7 @@ CLAUDE.md
 CLAUDE.local.md
 MEMORY.md
 scratchpad/
+
+# Test bed results
+tests/bed/results/
+tests/bed/**/__pycache__/
