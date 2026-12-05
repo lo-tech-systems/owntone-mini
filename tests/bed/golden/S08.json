@@ -40,11 +40,13 @@
     "anchor: Sending SETRATEANCHORTIME",
     "anchor accepted",
     "anchor point reached",
+    "phase streaming -> streaming (op none)",
     "hold: Sending SETRATEANCHORTIME (pause)",
     "resume: Sending FLUSHBUFFERED (resume)",
     "anchor: Sending SETRATEANCHORTIME",
     "anchor accepted",
     "anchor point reached",
+    "phase streaming -> streaming (op none)",
     "stopping with a TEARDOWN",
     "stop: Sending TEARDOWN",
     "phase stopping -> stopped (op stop)"

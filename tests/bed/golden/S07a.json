@@ -8,6 +8,7 @@
     "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
     "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
     "connecting/none member=connected/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
+    "streaming/none member=streaming/none selected=True held=False holdable=True muted=False volume=50 pin=False missing=0",
     "stopping/none member=stopping/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0",
     "stopped/none member=stopped/none selected=False held=False holdable=False muted=False volume=50 pin=False missing=0"
    ],
@@ -35,6 +36,7 @@
     "anchor: Sending SETRATEANCHORTIME",
     "anchor accepted",
     "anchor point reached",
+    "phase connected -> streaming (op none)",
     "stopping with a TEARDOWN",
     "stop: Sending TEARDOWN",
     "phase stopping -> stopped (op stop)"
@@ -84,14 +86,14 @@
   {
    "label": "resumed",
    "rows": {
-    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=connecting session.failure=none session.held=False session.holdable=True",
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=False session.holdable=True",
     "Bed AP1": "type=AirPlay 1 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=False session.holdable=True"
    }
   },
   {
    "label": "after EOF",
    "rows": {
-    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=connecting session.failure=none session.held=False session.holdable=True",
+    "Bed AP2 A": "type=AirPlay 2 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=False session.holdable=True",
     "Bed AP1": "type=AirPlay 1 mode=auto selected=True volume=50 muted=False members_missing=0 session.state=streaming session.failure=none session.held=False session.holdable=True"
    }
   }
