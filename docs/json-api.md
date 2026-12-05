@@ -196,6 +196,7 @@ The state of what the row plays. For an output on its own that is its own connec
 | `failure` | string | Why the state is `"failed"` or `"password"`, or `"cancelled"` on a `"stopped"` row whose start was ended by a disable; `"none"` otherwise. `"pin_required"` (the PIN start was sent, so the PIN is on the receiver's screen), `"pin_invalid"` (pair setup with the PIN given was refused), `"refused"` (the receiver answered no to something other than authentication, including a PIN start it refused outright), `"unreachable"` (no connection, or no answer before the receiver had answered anything), `"timeout"` (no answer after it had answered, or pair setup took too long), `"no_clock"` (buffered playback could not be started because the receiver never used our clock), `"capacity"` (the buffered-encode budget was used up), `"cancelled"` (a start ended because the output was disabled while it connected), `"lost"` (an established session failed with nothing in flight; the output is not deselected, and is retried if the speaker is one that reconnects). A PIN given with `pin` whose pair setup times out is `"password"` with `"timeout"`: the receiver never judged the PIN, the start is not repeated, and the next start shows a new PIN. Clients treat any other value as `"refused"` on a `"failed"` row and `"pin_required"` on a `"password"` row |
 | `held` | boolean | `true` while the output is held with `hold` (see [Update an output](#update-an-output)): it paused itself and is paused in place (a buffered AirPlay 2 session) or sent 0 (any other). For a group it is `true` when every speaker of the group that has a session is held. Cleared when the hold ends or the session ends |
 | `holdable` | boolean | `true` if `hold` would be accepted now: the output, or a speaker of its group that plays audio, has a connected or streaming AirPlay 2 or AirPlay 1 session that is not being stopped |
+| `retry` | object | What the daemon will do next about a failed speaker of the row. `state` is `"none"` (nothing armed), `"waiting"` (a retry is armed; the row reads `"connecting"` meanwhile, `due_ms` says in how many milliseconds the retry begins and `attempt` which retry it is) or `"exhausted"` (the retries are spent; nothing is armed, and starting the speaker again is the supervisor's job; it reads so until the output is enabled again). For a group it is the worst speaker's: `none` < `waiting` < `exhausted`, with the earliest `due_ms` |
 
 An output that is selected is not necessarily streaming: `selected` says what
 was asked for, `session.state` what the device is doing. When playback starts
@@ -209,16 +210,7 @@ otherwise `"streaming"` if any speaker streams, otherwise `"connecting"` if any
 is connecting, connected or about to be retried, otherwise `"stopping"`,
 `"failed"` or `"stopped"` in that order of precedence.
 
-While the player plays, a speaker whose start fails or that is lost is
-retried twice, if it is one that reconnects (the `reconnect` option, on unless
-set `false`). A retry begins 2 seconds after the failed start began (3 seconds
-for the second), or at once if that has passed, so a speaker that refuses and
-one that does not answer are retried at the same moments: about 2 and 5
-seconds after the first attempt. A lost session's first retry is 2 seconds
-after the loss. It stays selected meanwhile and its row reads `"connecting"`. A failure for
-`"pin_required"`, `"pin_invalid"`, `"cancelled"` or `"capacity"` is not
-retried. When the retries are spent a failed start is deselected and a lost
-session stays failed, and further recovery is the client's.
+While the player plays, a speaker whose start fails or that is lost is retried by the daemon, if it is one that reconnects (the `reconnect` option, on unless set `false`); it stays selected meanwhile and its row reads `"connecting"` with `retry.state` `"waiting"`. A speaker failing on its own is retried twice, 2 seconds and then 3 seconds after the attempt that failed began (a lost session counts from the loss), or at once if that has passed, so a speaker that refuses and one that does not answer are retried at the same moments: about 2 and 5 seconds after the first attempt. Two or more speakers failing within 2 seconds of each other are treated as one event, most likely the network: they share one gap that grows from 2 to 5, 10 and 30 seconds, each with a small random addition of its own so they do not all start at once, for up to six retries (about two minutes). A speaker that has streamed for 10 seconds gets a fresh budget at its next failure; enabling it again gives one at once. A failure for `"pin_required"`, `"pin_invalid"`, `"cancelled"` or `"capacity"` is not retried. When the retries are spent the row's `retry.state` reads `"exhausted"`, a failed start is deselected and a lost session stays failed and selected, and further recovery is the supervisor's. The row's `retry` object is the authoritative statement of what the daemon will do next.
 
 A pair is listed as one output; its second speaker is hidden. A group of
 HomePods that sits behind an Apple TV is listed as the Apple TV; the HomePods
@@ -288,7 +280,7 @@ curl -X GET "http://localhost:3689/api/outputs"
       "supported_formats": ["pcm", "alac"],
       "mode": "auto",
       "supported_modes": ["raop", "airplay2"],
-      "session": {"state": "streaming", "failure": "none"},
+      "session": {"state": "streaming", "failure": "none", "held": false, "holdable": true, "retry": {"state": "none", "due_ms": 0, "attempt": 0}},
       "has_homepods": false
     }
   ]
@@ -304,7 +296,7 @@ HomePods', not the Apple TV's:
   "id": "186916976721924",
   "name": "TV A",
   "selected": true,
-  "session": {"state": "streaming", "failure": "none"},
+  "session": {"state": "streaming", "failure": "none", "held": false, "holdable": true, "retry": {"state": "none", "due_ms": 0, "attempt": 0}},
   "has_homepods": true
 }
 ```
@@ -538,7 +530,7 @@ GET /api/config
 | `live_offset` | boolean | Always `true` in this build. It means an output's `offset_ms` can be changed during playback |
 | `event_channel` | integer | Version of the [event channel](event-channel.md) protocol, or `0` when the channel is off |
 | `event_socket` | string or null | Path of the event channel's socket, `null` when the channel is off |
-| `api_features` | array | Names of what this build's API does beyond the base. `"mute"`: [Update an output](#update-an-output) takes `muted` and each output row carries it. `"async_outputs"`: speaker writes answer within one turn of the player without waiting for the speaker, and outcomes follow as the output's state. `"output_state"`: the [event channel](event-channel.md) sends every output transition as an `output_state` event. A client treats a missing list as empty; the order is not significant |
+| `api_features` | array | Names of what this build's API does beyond the base. `"mute"`: [Update an output](#update-an-output) takes `muted` and each output row carries it. `"async_outputs"`: speaker writes answer within one turn of the player without waiting for the speaker, and outcomes follow as the output's state. `"output_state"`: the [event channel](event-channel.md) sends every output transition as an `output_state` event. `"recovery"`: the output rows carry `session.retry` and `output_state` events carry `retry_state`. A client treats a missing list as empty; the order is not significant |
 
 **Example**
 
@@ -566,7 +558,7 @@ curl -X GET "http://localhost:3689/api/config"
   "live_offset": true,
   "event_channel": 1,
   "event_socket": "/run/owntone-mini/events.sock",
-  "api_features": ["mute", "async_outputs", "output_state"]
+  "api_features": ["mute", "async_outputs", "output_state", "recovery"]
 }
 ```
 

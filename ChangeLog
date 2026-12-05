@@ -12,6 +12,33 @@
   requests received from it and the Sync and Announce messages sent to it
 - new: an AirPlay 1 receiver's retransmit requests are summarised at info
   level every 10 seconds and when its session ends
+- change: an AirPlay 2 buffered receiver that stops taking audio is failed
+  once its queued audio reaches two start buffers (about 4.5 seconds at the
+  default) instead of at a fixed 8 MiB, and the log line names the receiver
+- change: the kernel holds at most about a quarter of a second of unsent
+  audio on a buffered AirPlay 2 data connection, so the rest of a backlog
+  stays in the queue where its age is measured
+- change: a buffered receiver that keeps rejecting its start time is retried
+  for a time budget from the first attempt (15 seconds, the file-only
+  setting anchor_budget_ms) instead of twelve times
+- change: while an AirPlay 2 stream is in trouble (its start time is
+  unanswered or waiting to be retried, or its oldest queued audio is a
+  second old) the NowPlaying, text and artwork pushes are skipped, and the
+  current metadata is sent once the trouble ends
+- change: speakers failing within two seconds of each other share one growing
+  retry gap (2, 5, 10 and 30 seconds, with a small random addition of their
+  own, up to six retries); a speaker failing on its own is retried as
+  before; the retry budget is renewed after ten seconds of streaming, judged
+  at the next failure
+- change: when a speaker's retries are spent the log says so, and its output
+  row reads exhausted until it is enabled again
+- change: AirPlay 1 and realtime AirPlay 2 retransmit requests are gated: a
+  repeat of the last request within 100 ms is ignored and resends are
+  capped at 250 packets per second; the summary line counts what was
+  suppressed and AirPlay 2 realtime receivers get it too
+- new: each output row's session carries retry (state, due_ms, attempt) and
+  each output_state event retry_state; the capability recovery announces
+  them in the event channel's hello and in api_features
 
 ## Version 1.6.1 - 2026-11-22
 

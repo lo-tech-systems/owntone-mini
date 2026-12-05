@@ -64,8 +64,9 @@ server allows four connections at once.
 | `error` | `code`, `text`. The server closes the connection after it. |
 
 `capabilities` lists what this build can report: `changed`,
-`receiver_command`, `device_volume`, `include_tv`, `start_volume`, `mute` and
-`output_state`. `output_state` means every transition of an output is sent as
+`receiver_command`, `device_volume`, `include_tv`, `start_volume`, `mute`,
+`output_state` and `recovery`. `recovery` means every `output_state` event
+carries `retry_state` (see below). `output_state` means every transition of an output is sent as
 an `output_state` event (see below); it also means that speaker writes
 (`PUT /api/outputs/{id}` and `PUT /api/outputs/set`) answer without waiting for
 the speaker, the outcome following as the event, so a client may take both from
@@ -114,7 +115,7 @@ order as written:
  "state":"streaming","reason":"none",
  "member_state":"connecting","member_reason":"none",
  "selected":true,"held":false,"holdable":true,"muted":false,"volume":42,"pin_pending":false,
- "members_missing":0,"at_ms":5532104}
+ "members_missing":0,"retry_state":"none","at_ms":5532104}
 ```
 
 | Member | Type | Value |
@@ -126,6 +127,7 @@ order as written:
 | `reason` | string | The row's `session.failure` at this instant (see [the JSON API](json-api.md#session)) |
 | `member_state`, `member_reason` | string | The moved device's own state and reason, for logs |
 | `selected`, `held`, `holdable`, `muted`, `volume`, `pin_pending`, `members_missing` | | The row's values at this instant, as `GET /api/outputs` gives them |
+| `retry_state` | string | The row's `session.retry.state` at this instant: `none`, `waiting` or `exhausted` |
 
 A client applies `state` and the row values to the row named by
 `speaker.id`, never `member_state`. The values are taken on the player thread
@@ -158,6 +160,8 @@ Sequences a client should expect for one output:
 | Pairing with a PIN timed out | `password` with `timeout`, `pin_pending` true and `selected` false; nothing is started, and the next enable shows a new PIN |
 | No PIN given within 2 minutes of the request, or the output disabled while it waits | `stopped` with `pin_pending` false. Enabling the output while it waits sends a new PIN start: `connecting` with `pin_pending` false |
 | Established session fails | `failed` with `lost` (or the receiver's reason); the output is not deselected; a later `connecting` if the speaker is brought back |
+| Retry armed | the failed member's event reads `connecting` for the row with `retry_state` `waiting` |
+| Retries spent | `failed` with the reason and `retry_state` `exhausted` (`selected` false for a failed start, true for a lost session); nothing more until the supervisor enables the output again |
 | Hold or resume, mute or unmute | the same `state` with the new `held` or `muted` |
 | Mode change to the other protocol while playing | `stopping`; `stopped`; `connecting`; `connected`; `streaming` |
 
@@ -173,7 +177,7 @@ Example:
 
 ```json
 {"type":"hello","protocol":1,"client":"supervisor 1.0"}
-{"type":"hello","seq":1,"protocol":1,"version":"1.6.0","boot":"3f9a1c2e77b04d15","uptime_ms":1843,"capabilities":["changed","receiver_command","device_volume","include_tv","start_volume","mute","output_state"],"ping_interval_ms":10000,"idle_close_ms":30000,"max_line":4096}
+{"type":"hello","seq":1,"protocol":1,"version":"1.6.0","boot":"3f9a1c2e77b04d15","uptime_ms":1843,"capabilities":["changed","receiver_command","device_volume","include_tv","start_volume","mute","output_state","recovery"],"ping_interval_ms":10000,"idle_close_ms":30000,"max_line":4096}
 {"type":"changed","seq":2,"what":"outputs"}
 {"type":"event","seq":3,"kind":"receiver_command","verb":"paus","protocol":"airplay2_events","speaker":{"id":"9988776655443322","member_id":"9988776655443399","name":"TV A"},"at_ms":190511}
 {"type":"event","seq":4,"kind":"device_volume","verb":"volumeup","value":"45","speaker":{"id":"8734567012345678","member_id":"8734567012345678","name":"Speaker A"},"at_ms":191002}
@@ -197,17 +201,9 @@ Example:
   others, the player's state or other requests. Each speaker's row steps
   through `connecting`, `connected` and `streaming`, or `failed`, and each step
   is announced with `changed` and an `output_state` event.
-- No speaker write waits for the speaker: `PUT /api/outputs/{id}` and
-  `PUT /api/outputs/set` answer within one turn of the player, and other
-  requests are not held up by a speaker. A start makes one attempt: the
-  connection and each request up to setting up the stream give up after 2
-  seconds, and a request after that after 15. While the player plays, a
-  speaker whose start fails or that drops its session is tried again twice
-  by the daemon (the `reconnect` option), about 2 and 5 seconds after its
-  first attempt began whether it refused or did not answer; its row reads
-  `connecting` meanwhile. A speaker that is not there is given up about 7
-  seconds after the first attempt. After that, starting the speaker again is
-  the supervisor's job.
+- No speaker write waits for the speaker: `PUT /api/outputs/{id}` and `PUT /api/outputs/set` answer within one turn of the player, and other requests are not held up by a speaker. A start makes one attempt: the connection and each request up to setting up the stream give up after 2 seconds, and a request after that after 15.
+- While the player plays, a speaker whose start fails or that drops its session is tried again by the daemon (the `reconnect` option), and its row reads `connecting` meanwhile, with `retry_state` `waiting`. A speaker failing on its own is retried twice, 2 seconds and then 3 seconds after the attempt that failed began, whether it refused or did not answer; a speaker that is not there is given up about 7 seconds after the first attempt. Two or more speakers failing within 2 seconds of each other are treated as one event, most likely the network: they share one gap that grows from 2 to 5, 10 and 30 seconds, each with a small random addition of its own, for up to six retries. A speaker that has streamed for 10 seconds gets a fresh budget at its next failure; enabling it again gives one at once. After the last retry the row reads `failed`, `retry_state` is `exhausted`, and starting the speaker again is the supervisor's job.
+- A buffered AirPlay 2 receiver that stops taking audio is failed with `lost` once its queued audio reaches two start buffers (about 4.5 seconds at the default); a control request that goes unanswered for 15 seconds ends it sooner.
 - The playback commands that flush the speakers (stop, pause, the pipe's
   flush) still wait for those speakers, at most 4 seconds.
 - `boot` tells a restart of the daemon from a dropped connection. `uptime_ms`
