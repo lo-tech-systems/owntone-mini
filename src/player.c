@@ -120,17 +120,13 @@
 #define PLAYER_WRITE_BEHIND_MAX 1500
 
 // A speaker that fails while the player plays, a start that fails or a session
-// that is lost, is started again, the retries counted since it last streamed
-// or was enabled. Each retry begins this many milliseconds after the attempt
-// that failed began, at once if that has passed, so a speaker that refuses at
-// once and one that never answers are tried at the same moments. A lost
-// session's retry waits the whole gap from the loss. After the last, recovery
-// is the client's. A failure that needs a person or that nobody wants any more
-// is not retried (output_failure_retriable), and a speaker can opt out with
-// the reconnect option. The count is not reset by a mode switch or an
-// authorise, only by audio flowing or the user's enable
-static const int player_speaker_retry_gaps[] = { 2000, 3000 };
-#define PLAYER_SPEAKER_RETRY_MAX ARRAY_SIZE(player_speaker_retry_gaps)
+// that is lost, is started again by the rule in output_recovery.h: its gaps,
+// its cohort of speakers failing together and its budget are decided there.
+// After the last retry, recovery is the client's. A failure that needs a
+// person or that nobody wants any more is not retried
+// (output_failure_retriable), and a speaker can opt out with the reconnect
+// option. The budget is not reset by a mode switch or an authorise, only by
+// ten seconds of streaming or the user's enable
 
 // A device that asked for a PIN waits this many seconds for it, about as long
 // as a receiver keeps the PIN on its screen. A wait that ends with an
@@ -179,7 +175,7 @@ static const int player_speaker_retry_gaps[] = { 2000, 3000 };
 // once any of them reports streaming, tv_proxy_leader_start() starts the
 // Apple TV's real session. If no follower can be started at all, the Apple TV
 // is started directly instead, as a fallback. A leader or a follower that then
-// fails is retried like any other speaker (see player_speaker_retry_gaps); a
+// fails is retried like any other speaker (see output_recovery.h); a
 // follower's retry waiting counts as live, so the direct fallback waits for
 // the followers' retries to be spent.
 // Followers are stopped together with the leader, and volume commands go to
@@ -1745,6 +1741,10 @@ static int
 device_start(struct output_device *device, bool only_probe, bool explicit_request);
 static uint64_t
 monotonic_ms(void);
+
+// Shared by every device: failures close together are one event
+static struct output_recovery_cohort recovery_cohort;
+
 static void
 device_request(struct output_device *device, enum output_request req, bool explicit_request, bool backend_changes);
 static void
@@ -1776,6 +1776,7 @@ resurrect_cb(int fd, short what, void *arg)
   // device is no longer live, which its row shows
   if (!device->selected || device->pin_pending || device->busy || device->prevent_playback || player_state != PLAY_PLAYING)
     {
+      output_recovery_on_idle(&device->recovery);
       speaker_announce(device);
       return;
     }
@@ -1788,6 +1789,7 @@ resurrect_cb(int fd, short what, void *arg)
 
       if (!leader || !leader->selected || leader->pin_pending)
 	{
+	  output_recovery_on_idle(&device->recovery);
 	  speaker_announce(device);
 	  return;
 	}
@@ -1840,16 +1842,17 @@ member_live(struct output_device *device)
     }
 }
 
-// Whether a failure of the device reported now may be retried: a device that
-// reconnects (the reconnect option), still wanted and able to play, with
-// retries left. The phase rule adds whether the failure's reason is worth it
+// Whether a failure of the device reported now may be retried at all: a
+// device with the reconnect option, still wanted and able to
+// play. The recovery rule adds the budget, the phase rule whether the reason
+// is worth it
 static bool
-retry_allowed(struct output_device *device)
+retry_eligible(struct output_device *device)
 {
   if (!device->resurrect || !device->selected || device->pin_pending || device->busy || device->prevent_playback)
     return false;
 
-  return player_state == PLAY_PLAYING && device->reconnects < PLAYER_SPEAKER_RETRY_MAX;
+  return player_state == PLAY_PLAYING;
 }
 
 static void
@@ -2012,8 +2015,6 @@ handle_streaming(struct output_device *device, enum output_device_state status, 
 
       if (status == OUTPUT_STATE_STREAMING)
 	{
-	  // Audio is flowing, so the reconnect budget starts afresh
-	  device->reconnects = 0;
 	  tv_proxy_followers_start(device);
 	  tv_proxy_leader_start(device);
 	}
@@ -2524,7 +2525,7 @@ phase_input_fill(struct output_phase_input *in, struct output_device *device)
   in->upgrade_after_probe = device->upgrade_after_probe;
   in->then_select = device->then_select;
   in->pin_pending = device->pin_pending;
-  in->retry_allowed = retry_allowed(device);
+  in->retry_allowed = false;   // set by report_apply for a failure, from the recovery rule
 }
 
 // Whether a start the phase rule asks for after a report is left to another
@@ -2592,26 +2593,62 @@ flags_apply(struct output_device *device, const struct output_phase_result *res)
   if (res->reason != OUTPUT_FAILURE_NONE)
     device->last_failure = res->reason;
 
-  // Armed before the phase is set and announced, so the row already counts
-  // the device as about to start again
-  if (res->retry)
-    {
-      uint64_t gap = player_speaker_retry_gaps[device->reconnects];
-      bool lost = (device->phase == OUTPUT_PHASE_CONNECTED || device->phase == OUTPUT_PHASE_STREAMING);
-      uint64_t delay = output_retry_delay_ms(gap, monotonic_ms() - device->attempt_started_ms, lost);
-
-      device->reconnects++;
-      DPRINTF(E_LOG, L_PLAYER, "Retrying the %s device '%s' in %" PRIu64 " ms (%u/%u)\n",
-	      device->type_name, device->name, delay, device->reconnects, PLAYER_SPEAKER_RETRY_MAX);
-      resurrect_arm(device, delay);
-    }
-
   if (res->deselect)
     {
+      output_recovery_on_idle(&device->recovery);
       resurrect_cancel(device);
       if (device->selected)
 	outputs_device_deselect(device);
     }
+}
+
+// What the recovery rule decides for a failure reported now
+static void
+recovery_decide(struct output_device *device, const struct output_phase_input *in, struct output_recovery_out *rec)
+{
+  struct output_recovery_in r;
+
+  memset(&r, 0, sizeof(r));
+  r.dev = device->recovery;
+  r.cohort = recovery_cohort;
+  r.now_ms = monotonic_ms();
+  r.device_id = device->id;
+  r.eligible = retry_eligible(device);
+  r.lost = (in->phase == OUTPUT_PHASE_CONNECTED || in->phase == OUTPUT_PHASE_STREAMING);
+  r.limits = output_recovery_limits_default();
+
+  output_recovery_on_failure(&r, rec);
+}
+
+// Arms the retry the recovery rule decided, or records that the retries are
+// spent. Armed before the phase is set and announced, so the row already
+// counts the device as about to start again
+static void
+recovery_apply(struct output_device *device, const struct output_phase_result *res, const struct output_recovery_out *rec)
+{
+  if (res->retry)
+    {
+      device->recovery = rec->dev;
+      recovery_cohort = rec->cohort_after;
+      if (rec->cohort)
+	DPRINTF(E_LOG, L_PLAYER, "Retrying the %s device '%s' in %" PRIu64 " ms (%u/%u, cohort level %u)\n",
+		device->type_name, device->name, rec->delay_ms, rec->dev.attempt, rec->attempts_max, rec->level);
+      else
+	DPRINTF(E_LOG, L_PLAYER, "Retrying the %s device '%s' in %" PRIu64 " ms (%u/%u)\n",
+		device->type_name, device->name, rec->delay_ms, rec->dev.attempt, rec->attempts_max);
+      resurrect_arm(device, rec->delay_ms);
+      return;
+    }
+
+  if (rec->exhausted && output_failure_retriable(device->last_failure))
+    {
+      device->recovery = rec->dev;
+      recovery_cohort = rec->cohort_after;
+      DPRINTF(E_LOG, L_PLAYER, "Retries spent for '%s', waiting for the supervisor\n", device->name);
+      return;
+    }
+
+  output_recovery_on_idle(&device->recovery);
 }
 
 static void
@@ -2674,8 +2711,14 @@ report_apply(struct output_device *device, enum output_device_state status, stru
   bool ended;
   bool then_select;
   int start_volume;
+  struct output_recovery_out rec = { 0 };
 
   in->report_reason = (status == OUTPUT_STATE_FAILED || status == OUTPUT_STATE_PASSWORD) ? device->last_failure : OUTPUT_FAILURE_NONE;
+  if (status == OUTPUT_STATE_FAILED)
+    {
+      recovery_decide(device, in, &rec);
+      in->retry_allowed = rec.retry;
+    }
   output_phase_on_report(in, report_of(status), &res);
 
   DPRINTF(E_DBG, L_PLAYER, "'%s' %s -> %s (op %s, gen %u%s)\n", device->name, output_phase_name(in->phase), output_phase_name(res.phase),
@@ -2692,6 +2735,10 @@ report_apply(struct output_device *device, enum output_device_state status, stru
   start_volume = device->start_volume;
 
   flags_apply(device, &res);
+  if (status == OUTPUT_STATE_FAILED)
+    recovery_apply(device, &res, &rec);
+  else if (status == OUTPUT_STATE_STREAMING && in->phase != OUTPUT_PHASE_STREAMING)
+    output_recovery_on_streaming_edge(&device->recovery, monotonic_ms());
   if (res.clear_op)
     device->op = OUTPUT_OP_NONE;
 
@@ -2817,8 +2864,9 @@ device_start(struct output_device *device, bool only_probe, bool explicit_reques
 {
   int ret;
 
-  // A retry after a failure is counted from here
-  device->attempt_started_ms = monotonic_ms();
+  // A retry after a failure is counted from here, and a retry that was
+  // waiting has fired
+  output_recovery_on_attempt_begin(&device->recovery, monotonic_ms());
 
   ret = outputs_device_start(device, device_op_cb, only_probe, explicit_request);
   if (ret < 0)
@@ -3782,7 +3830,7 @@ group_start_skip(struct output_device *device)
 static void
 member_select(struct output_device *device, int max_volume)
 {
-  device->reconnects = 0;
+  output_recovery_on_select(&device->recovery);
   resurrect_cancel(device);
   outputs_device_select(device, max_volume);
 }

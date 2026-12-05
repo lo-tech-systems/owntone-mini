@@ -58,6 +58,7 @@ struct output_recovery_cohort
   bool armed;                   // a window has fired (two failures) and the reset time has not passed
   unsigned level;               // index into cohort_gaps_ms
   uint64_t window_start_ms;     // 0 before the first failure
+  uint64_t window_device_id;    // the speaker whose failure opened the window; its own repeats do not count
   unsigned failures_in_window;
 };
 

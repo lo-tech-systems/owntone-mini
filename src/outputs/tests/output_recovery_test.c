@@ -669,6 +669,40 @@ r28_story_s14_short(void)
   check("r28 max", out.attempts_max, 2);
 }
 
+// A speaker that fails again within the window that its own failure opened is
+// not a second speaker: no cohort
+static void
+r29_same_speaker_twice_in_window(void)
+{
+  struct output_recovery_in in = make_in(11999, 7);
+  struct output_recovery_out out;
+
+  in.dev.attempt = 1;
+  in.dev.attempt_started_ms = 11990;
+  in.lost = false;
+  in.cohort.window_start_ms = 10000;
+  in.cohort.window_device_id = 7;
+  in.cohort.failures_in_window = 1;
+
+  output_recovery_on_failure(&in, &out);
+  check_true("r29 retry", out.retry);
+  check_true("r29 !cohort", !out.cohort);
+  check("r29 gap", out.gap_ms, 3000);
+  check("r29 max", out.attempts_max, 2);
+  check("r29 failures", out.cohort_after.failures_in_window, 1);
+  check_true("r29 !armed", !out.cohort_after.armed);
+
+  // The same window, another speaker: now it is a cohort
+  in = make_in(11999, 8);
+  in.cohort.window_start_ms = 10000;
+  in.cohort.window_device_id = 7;
+  in.cohort.failures_in_window = 1;
+
+  output_recovery_on_failure(&in, &out);
+  check_true("r29 other cohort", out.cohort);
+  check("r29 other failures", out.cohort_after.failures_in_window, 2);
+}
+
 int
 main(void)
 {
@@ -700,6 +734,7 @@ main(void)
   r26_story_cohort();
   r27_story_s14();
   r28_story_s14_short();
+  r29_same_speaker_twice_in_window();
 
   printf("%d checks, %d failed\n", cases_run, cases_failed);
 

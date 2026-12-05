@@ -85,10 +85,11 @@ output_recovery_on_failure(const struct output_recovery_in *in, struct output_re
       else if (co->armed && co->level < RECOVERY_COHORT_LEVEL_MAX)
         co->level++;
       co->window_start_ms = in->now_ms;
+      co->window_device_id = in->device_id;
       co->failures_in_window = 1;
     }
-  else
-    co->failures_in_window++;
+  else if (in->device_id != co->window_device_id)
+    co->failures_in_window++;   // a speaker failing again by itself is not a second speaker
 
   if (!co->armed && co->failures_in_window >= 2)
     {

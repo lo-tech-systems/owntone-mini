@@ -11,6 +11,7 @@
 #include "misc.h"
 #include "output_failure.h"
 #include "output_phase.h"
+#include "output_recovery.h"
 
 /* Outputs is a generic interface between the player and a media output method,
  * like for instance AirPlay (raop) or ALSA. The purpose of the interface is to
@@ -152,8 +153,7 @@ struct output_device
   // is recognised
   char issued_gid[37];
   uint64_t group_leader_id;
-  unsigned reconnects;  // Automatic reconnects since it last streamed or was enabled
-  uint64_t attempt_started_ms;  // When its latest start or probe began (monotonic)
+  struct output_recovery_dev recovery;  // How its failures are retried, see output_recovery.h; written by the player only
   // One-shot override set by the player to start a TV proxy leader's real
   // session even though no follower is streaming yet; consumed by
   // outputs_device_start().
