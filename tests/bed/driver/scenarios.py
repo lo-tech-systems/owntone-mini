@@ -173,7 +173,10 @@ def s07a(ctx):
     ctx.start(AP1)
     ctx.sleep(3)
     ctx.mark("player stop")
+    # The feed pauses a second before the stop, so the pipe is empty by then
+    # and its autostart does not play again straight away
     ctx.feed("pause")
+    ctx.sleep(1)
     ctx.player_stop()
     # Shorter than the classic receiver's 4 s idle timeout
     ctx.sleep(2.5)
@@ -207,9 +210,10 @@ def s07b(side):
         ctx.play()
         ctx.start(name)
         ctx.sleep(3)
+        ctx.feed("pause")
+        ctx.sleep(1)
         ctx.fault(name, "stall")
         ctx.mark("player stop")
-        ctx.feed("pause")
         ctx.player_stop()
         ctx.sleep(6)
         ctx.quiet(name, 2.0)
@@ -495,8 +499,12 @@ def s17a(ctx):
     ctx.log(r"^Adding AirPlay device %s" % q(AP2B), timeout=30)
     ctx.quiet(AP2B, 3.0)
     ctx.snapshot("back")
-    ctx.deselect(AP2B)
-    ctx.quiet(AP2B, 1.0)
+    # A session once it is back: a removed device has to learn its
+    # capabilities again, which this shows, and the next scenario then finds
+    # the receiver as it would after any other
+    ctx.start(AP2B)
+    ctx.sleep(2)
+    ctx.stop(AP2B)
     ctx.end()
 
 
@@ -523,7 +531,9 @@ def s17b(ctx):
     ctx.end()
 
 
-@scenario("S18", [AP2, AP1])
+# The log of the shutdown itself is left out: which session's last lines
+# make it to the file before the logger stops differs from run to run
+@scenario("S18", [AP2, AP1], skip_log=[("restart", "restarted")])
 def s18(ctx):
     """owntone restarted (SIGTERM) with two sessions up; the receivers are
     found again and play again once the feed returns. Stop by deselect."""
@@ -535,6 +545,7 @@ def s18(ctx):
     ctx.capture.stop()
     offset = ctx.bed.log_size()
     ctx.bed.restart_owntone()
+    ctx.mark("restarted")
     ctx.capture.start(log_offset=offset)
     ctx.bed.wait_listed([AP2, AP1], timeout=60, settle=3)
     ctx.snapshot("after restart")

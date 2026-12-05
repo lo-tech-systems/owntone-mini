@@ -1,8 +1,9 @@
 {
-  "about": "The owntone log lines the bed's fingerprint keeps, matched against the message after the log label. Only the groups named in fmt survive, so times, ports, ids and addresses are left out. Lines matching drop are never kept: keepalives and the now-playing and metadata sends, which run on timers and land at a different point each run. A change here and a golden diff are reviewed together.",
+  "about": "The owntone log lines the bed's fingerprint keeps, matched against the message after the log label. Only the groups named in fmt survive, so times, ports, ids and addresses are left out. Lines matching drop are never kept: keepalives, the now-playing and metadata sends and the capability probe, which run on timers or mDNS and land at a different point each run. A count entry is counted, not placed in order (a hold and a resume sent together finish in either order). A change here and a golden diff are reviewed together.",
   "drop": [
     "^(keep_alive|POST /command \\(NowPlayingInfo[^)]*\\)|SET_PARAMETER \\((progress|text|artwork)\\)|send_(progress|text|artwork)|volume_resync): ",
     "^No response to POST /command \\(NowPlayingInfo",
+    "^capability_probe: ",
     "built and queued in"
   ],
   "lines": [
@@ -20,7 +21,7 @@
     {"id": "ap2-anchor-reached", "re": "^Anchor point reached for '(?P<dev>[^']+)'",
      "fmt": "anchor point reached"},
     {"id": "ap2-paused", "re": "^Paused '(?P<dev>[^']+)' in place after \\d+ ms",
-     "fmt": "paused in place"},
+     "fmt": "paused in place", "count": true},
     {"id": "ap2-teardown", "re": "^Stopping '(?P<dev>[^']+)' with a TEARDOWN",
      "fmt": "stopping with a TEARDOWN"},
     {"id": "ap2-teardown-unanswered", "re": "^No answer to TEARDOWN from '(?P<dev>[^']+)' in (?P<ms>\\d+) ms",

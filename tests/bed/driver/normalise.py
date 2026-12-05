@@ -110,8 +110,17 @@ def fingerprint(records, scenario, whitelist):
     fp = {"scenario": scenario.sid, "outcome": "ok", "devices": devices, "global": [],
           "snapshots": [], "checks": [], "counts": {}}
     rejections = {name: 0 for name in scenario.devices}
+    skip_ends = dict(scenario.skip_log)
+    skipping_until = None
     for record in records:
         src = record.get("src")
+        if src == "mark":
+            if skipping_until is None and record.get("name") in skip_ends:
+                skipping_until = skip_ends[record["name"]]
+            elif record.get("name") == skipping_until:
+                skipping_until = None
+        if src == "log" and skipping_until is not None:
+            continue
         if is_output_event(record):
             name = event_device(record)
             if name in devices:

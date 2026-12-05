@@ -20,8 +20,9 @@ class ScenarioError(Exception):
 
 
 class Scenario:
-    def __init__(self, sid, func, devices, doc, timing, flaky):
+    def __init__(self, sid, func, devices, doc, timing, flaky, skip_log):
         self.sid = sid
+        self.skip_log = skip_log
         self.func = func
         self.devices = devices
         self.doc = doc
@@ -29,13 +30,15 @@ class Scenario:
         self.flaky = flaky
 
 
-def scenario(sid, devices, timing=(), flaky=None):
+def scenario(sid, devices, timing=(), flaky=None, skip_log=()):
     """Registers a scenario. devices are the receivers its fingerprint
     covers; timing the marks of its ledger; flaky, when set, says why the
-    scenario cannot be made reliable (it still runs and is reported)."""
+    scenario cannot be made reliable (it still runs and is reported);
+    skip_log, (mark, mark) pairs between which owntone's log is left out
+    of the fingerprint."""
     def wrap(func):
         doc = " ".join((func.__doc__ or "").split())
-        SCENARIOS[sid] = Scenario(sid, func, list(devices), doc, list(timing), flaky)
+        SCENARIOS[sid] = Scenario(sid, func, list(devices), doc, list(timing), flaky, list(skip_log))
         return func
     return wrap
 
