@@ -5,6 +5,7 @@
 # include <config.h>
 #endif
 
+#include <stdint.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 
@@ -60,5 +61,10 @@ utils_net_socket_close(struct utils_net_socket *sock);
 
 uint32_t
 utils_djb_hash(const void *data, size_t len);
+
+// Milliseconds on CLOCK_MONOTONIC: for judging how long ago something happened
+// in this process, immune to the wall clock being stepped
+uint64_t
+utils_now_ms(void);
 
 #endif // __AIRPTP_UTILS_H__

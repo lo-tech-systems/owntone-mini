@@ -16,6 +16,7 @@
 
 // If the ts is older than this we consider the daemon or peer gone
 #define AIRPTP_STALE_SECS 15
+#define AIRPTP_STALE_MS (AIRPTP_STALE_SECS * 1000)
 
 #define AIRPTP_DOMAIN 0
 #define AIRPTP_MAX_PEERS 32
@@ -86,7 +87,7 @@ struct airptp_peer
   union utils_net_sockaddr naddr;
   socklen_t naddr_len;
   bool is_active;
-  uint64_t last_seen;
+  uint64_t last_seen; // CLOCK_MONOTONIC milliseconds
   // Index of this peer's slot in the daemon's statistics array, -1 if none
   int stats_slot;
   // Clock probes and Announces from this peer, daemon thread only. A streak is

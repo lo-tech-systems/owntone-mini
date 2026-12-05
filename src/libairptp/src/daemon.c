@@ -81,6 +81,9 @@ daemon_info_fill(struct airptp_daemon_info *info, uint64_t clock_id, struct airp
   info->version_major = AIRPTP_SHM_STRUCTS_VERSION_MAJOR;
   info->version_minor = AIRPTP_SHM_STRUCTS_VERSION_MINOR;
   info->clock_id = clock_id;
+  // Wall clock on purpose: this stamp is part of the shared-memory layout that
+  // another process may read (airptp_daemon_find()), and a step of the clock
+  // only delays that process finding the daemon
   info->ts = time(NULL);
   info->event_port = event_svc->port;
   info->general_port = general_svc->port;
@@ -173,12 +176,7 @@ service_start(struct airptp_service *svc, event_callback_fn cb, struct airptp_da
 
 static uint64_t
 now_ms(void)
-{
-  struct timespec ts;
-
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
+{  return utils_now_ms();}
 
 static void
 peer_stats_slot_free(struct airptp_daemon *daemon, struct airptp_peer *peer)
@@ -311,7 +309,7 @@ peer_seen_update(struct airptp_daemon *daemon, union utils_net_sockaddr *peer_ad
 
   for (i = 0; i < daemon->num_peers; i++) {
     if (utils_net_address_is_same(peer_addr, &daemon->peers[i].naddr)) {
-      daemon->peers[i].last_seen = time(NULL);
+      daemon->peers[i].last_seen = now_ms();
       peer_stats_update(daemon, &daemon->peers[i], msg_type);
       peer_probe_update(&daemon->peers[i], msg_type);
       break;
@@ -407,7 +405,7 @@ daemon_peer_add(struct airptp_daemon *daemon, struct airptp_peer *peer)
     return -1;
   }
 
-  peer->last_seen = time(NULL);
+  peer->last_seen = now_ms();
   peer->is_active = true;
 
   // The slot is filled in before its id is published, so a reader that sees

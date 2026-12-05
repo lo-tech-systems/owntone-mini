@@ -894,12 +894,12 @@ peers_msg_send(struct airptp_daemon *daemon, void *msg, size_t msg_len, struct a
   ssize_t len;
   union utils_net_sockaddr naddr;
   uint8_t *msg_bin = msg;
-  uint64_t now = time(NULL);
+  uint64_t now = utils_now_ms();
 
   for (int i = 0; i < daemon->num_peers; i++) {
     peer = &daemon->peers[i];
 
-    peer->is_active = (peer->last_seen + AIRPTP_STALE_SECS > now);
+    peer->is_active = (peer->last_seen + AIRPTP_STALE_MS > now);
     if (!peer->is_active)
       continue;
 
