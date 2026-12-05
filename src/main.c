@@ -73,6 +73,7 @@
 #include "upnp_follow.h"
 #include "ptpd.h"
 #include "memstats.h"
+#include "sdnotify.h"
 
 #define PIDFILE  STATEDIR "/run/owntone.pid"
 
@@ -666,6 +667,10 @@ main(int argc, char **argv)
 
   memstats_init();
 
+  // The API is up and the player is running: tell the service manager
+  if (sdnotify_send("READY=1") == 0)
+    DPRINTF(E_INFO, L_MAIN, "Told the service manager we are ready\n");
+
   // Advertise the classic DACP control service so AirPlay receivers can
   // find their way back to us to report a volume change made on the
   // receiver itself. The group name has to be this exact format for
@@ -737,6 +742,7 @@ main(int argc, char **argv)
     event_base_dispatch(evbase_main);
 
   DPRINTF(E_LOG, L_MAIN, "Stopping gracefully\n");
+  sdnotify_send("STOPPING=1");
   ret = EXIT_SUCCESS;
 
   event_free(sig_event);

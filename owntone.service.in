@@ -6,6 +6,7 @@ After=network-online.target remote-fs.target
 
 [Service]
 ExecStart=@sbindir@/owntone -f
+Type=notify
 
 # The notifier socket lives here; the daemon runs unprivileged and cannot make
 # the directory itself.
@@ -41,6 +42,11 @@ Environment=MALLOC_TRIM_THRESHOLD_=131072
 # Restart, but set a limit so we don't restart indefinitely. Unfortunately,
 # systemd also applies the start limits to manual restarts, so that's why the
 # burst value allows for 10 restarts.
+# The daemon pings from its player loop; a stuck player is killed and restarted.
+# A daemon that hangs every 30 s hits the start limit below after about five
+# minutes and is given up, which is the intended backstop behind the restart
+# rule of the process that supervises it.
+WatchdogSec=30
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=10

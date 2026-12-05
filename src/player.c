@@ -90,6 +90,7 @@
 #include "outputs.h"
 #include "outputs_group_flags.h"
 #include "speakers_summary.h"
+#include "sdnotify.h"
 #include "upnp_parse.h"
 #include "level_rules.h"
 
@@ -384,6 +385,10 @@ static struct event *pb_timer_ev;
 
 // Device housekeeping timer — expires removal-candidate devices
 static struct event *device_gc_ev;
+
+// Pings the service manager's watchdog; only exists when one asked for it
+static struct event *liveness_ev;
+static struct timeval liveness_tv;
 static _Atomic int device_removal_grace_secs;
 static bool outputs_ever_seen;
 static int zero_output_gc_checks;
@@ -1617,6 +1622,15 @@ device_add(void *arg, int *retval)
 
   *retval = 0;
   return COMMAND_END;
+}
+
+// Liveness timer: runs on the player event loop, so it stops when the loop
+// does, and the service manager restarts a daemon whose player is stuck
+static void
+liveness_cb(int fd, short event, void *arg)
+{
+  sdnotify_send("WATCHDOG=1");
+  evtimer_add(liveness_ev, &liveness_tv);
 }
 
 // Housekeeping timer callback: runs every PLAYER_DEVICE_GC_INTERVAL seconds in
@@ -5878,6 +5892,7 @@ int
 player_init(void)
 {
   uint64_t interval;
+  uint64_t watchdog_usec;
   int ret;
 
   speaker_autoselect = config_get_bool("speaker_autoselect", false);
@@ -5943,6 +5958,20 @@ player_init(void)
     evtimer_add(device_gc_ev, &gc_tv);
   }
 
+  if (sdnotify_watchdog_wanted(&watchdog_usec))
+    {
+      // A third of the period, never under a second
+      watchdog_usec /= 3;
+      if (watchdog_usec < 1000000)
+	watchdog_usec = 1000000;
+
+      liveness_tv.tv_sec = watchdog_usec / 1000000;
+      liveness_tv.tv_usec = watchdog_usec % 1000000;
+      CHECK_NULL(L_PLAYER, liveness_ev = evtimer_new(evbase_player, liveness_cb, NULL));
+      evtimer_add(liveness_ev, &liveness_tv);
+      DPRINTF(E_INFO, L_PLAYER, "Watchdog pings every %ld.%03ld s from the player loop\n", (long)liveness_tv.tv_sec, (long)(liveness_tv.tv_usec / 1000));
+    }
+
   ret = outputs_init();
   outputs_flush_done_cb_set(flush_done_cb);
   outputs_phase_cb_set(phase_announce_cb);
@@ -5977,6 +6006,8 @@ player_init(void)
   commands_base_free(cmdbase);
   event_free(pb_timer_ev);
   event_free(device_gc_ev);
+  if (liveness_ev)
+    event_free(liveness_ev);
   event_base_free(evbase_player);
 #ifdef HAVE_TIMERFD
   close(pb_timer_fd);
@@ -6009,6 +6040,8 @@ player_deinit(void)
   // Stop the GC timer before tearing down output backends. The callback
   // traverses the device list; backends must not be freed under it.
   event_del(device_gc_ev);
+  if (liveness_ev)
+    event_del(liveness_ev);
 
 #ifdef HAVE_TIMERFD
   close(pb_timer_fd);
@@ -6039,5 +6072,7 @@ player_deinit(void)
 
   event_free(pb_timer_ev);
   event_free(device_gc_ev);
+  if (liveness_ev)
+    event_free(liveness_ev);
   event_base_free(evbase_player);
 }
