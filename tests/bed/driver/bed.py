@@ -205,10 +205,12 @@ class Bed:
     """The running bed: bring-up checks, the reset between scenarios, and the
     receivers' faults and containers."""
 
-    # A classic receiver may hold its play lock for up to its idle timeout
-    # (-t 4 in compose.yml) after a session ends; it is not used again until
-    # this many seconds have passed
-    CLASSIC_COOLDOWN_S = 5.0
+    # A receiver is not used again until this many seconds after the last
+    # scenario that used it: a classic receiver may hold its play lock for up
+    # to its idle timeout (-t 4 in compose.yml), and an AirPlay 2 receiver
+    # asked to pair again straight after a session has now and then answered
+    # pair-setup with a bad reply
+    COOLDOWN_S = 5.0
 
     def __init__(self):
         self.api = Api()
@@ -221,20 +223,20 @@ class Bed:
             self.last_used[name] = now
 
     def cool_down(self, names):
-        """Waits until every classic receiver among names is past its
-        cooldown, then makes sure each one takes a session: one still
-        refusing is restarted (a shairport-sync fault, not owntone's; see
-        compose.yml). The names restarted."""
+        """Waits until every receiver among names is past its cooldown, then
+        makes sure each classic one takes a session: one still refusing is
+        restarted (a shairport-sync fault, not owntone's; see compose.yml).
+        The names restarted."""
         restarted = []
         for name in names:
             rx = BY_NAME.get(name)
-            if not rx or rx.backend != "raop":
+            if not rx:
                 continue
             if name in self.last_used:
-                left = self.last_used[name] + self.CLASSIC_COOLDOWN_S - time.monotonic()
+                left = self.last_used[name] + self.COOLDOWN_S - time.monotonic()
                 if left > 0:
                     time.sleep(left)
-            if self.classic_refusing(rx):
+            if rx.backend == "raop" and self.classic_refusing(rx):
                 time.sleep(3)
                 if self.classic_refusing(rx):
                     self.receiver(name, "restart")

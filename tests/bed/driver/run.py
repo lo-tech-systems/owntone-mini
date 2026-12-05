@@ -80,6 +80,41 @@ def run_one(bed, rows, scenario, whitelist, out_dir, rep):
     return fp, timing, error, restarted
 
 
+def warm_up(bed, rows, out_dir):
+    """One session to every AirPlay 2 receiver before the scenarios. The
+    first session owntone makes to an AirPlay 2 receiver it has just found
+    streams realtime even when the receiver offers buffered audio; later
+    ones stream buffered. Without this the first scenario to use each
+    receiver would differ from its repetitions. What the warm-up saw is kept
+    in warmup.json."""
+    stream = Stream()
+    capture = Capture(stream)
+    capture.start()
+    ctx = Ctx(bed, stream, capture, rows)
+    names = [rx.name for rx in RECEIVERS if rx.backend == "airplay"]
+    seen = {}
+    try:
+        ctx.play()
+        for name in names:
+            since = stream.cursor()
+            try:
+                ctx.start(name)
+                ctx.sleep(1)
+                ctx.stop(name)
+            except ScenarioError as exc:
+                seen[name] = ["warm-up failed: %s" % exc]
+            modes = [r["line"].split("]: ", 1)[-1] for r in stream.records[since:]
+                     if r.get("src") == "log" and "Stream mode for" in r.get("line", "")]
+            seen.setdefault(name, []).extend(modes)
+        ctx.end()
+    finally:
+        capture.stop()
+    bed.used(names)
+    with open(os.path.join(out_dir, "warmup.json"), "w") as f:
+        json.dump(seen, f, indent=1)
+    return seen
+
+
 def judge_timing(scenario, ledgers):
     """Per mark: the median of the runs, the spread, and whether the median
     is in range."""
@@ -148,10 +183,23 @@ def main():
     whitelist = normalise.Whitelist(os.path.join(args.golden, "whitelist.json"))
 
     bed = Bed()
-    rows = bed.wait_listed()
+    try:
+        rows = bed.wait_listed(timeout=60)
+    except BedError as exc:
+        # A receiver whose first announcement owntone missed at bring-up
+        # (seen once) is restarted, which announces it again
+        listed = {r.get("name") for r in bed.api.outputs() or []}
+        print("%s; restarting the missing receivers" % exc, flush=True)
+        for rx in RECEIVERS:
+            if rx.name not in listed:
+                bed.receiver(rx.name, "restart")
+        rows = bed.wait_listed(timeout=90)
     bed.save_pristine_settings()
     with open(os.path.join(args.out, "receivers.json"), "w") as f:
         json.dump(bed.versions(), f, indent=1)
+    bed.reset()
+    for name, modes in warm_up(bed, rows, args.out).items():
+        print("warm-up %s: %s" % (name, "; ".join(modes)), flush=True)
 
     results = {}
     runs = {sid: [] for sid in wanted}
