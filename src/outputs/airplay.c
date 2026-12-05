@@ -224,13 +224,15 @@
 #define AIRPLAY_BUFFERED_ANCHOR_MIN_AHEAD_MS  500
 
 // Admission weights per buffered kind, in abstract units against the budget
-// encoder_budget_compute() sets (6 on a two-core small-core board). The 5.1
-// decode upmix (surround filter plus 6-channel AAC) dominates measured CPU.
-// Stereo AAC was measured at a third to a half of one small core, about ten
-// times ALAC24: at 3 of 6 two stereo AAC encoders are admitted and a third
-// refused, and one AAC fits beside the one ALAC24 master a pair uses.
+// encoder_budget_compute() sets (4 on a two-core small-core board at
+// 700 MHz, 6 at 1 GHz). The 5.1 decode upmix (surround filter plus 6-channel
+// AAC) dominates measured CPU. Stereo AAC was measured at a third to a half
+// of one small core at 700 MHz, about ten times ALAC24, yet one AAC beside
+// the ALAC24 master a pair uses is about half of one core of two, so it
+// keeps the default cost: a dearer AAC would refuse that pairing on the
+// slower board.
 #define ENCODER_COST_SURROUND_UPMIX 6
-#define ENCODER_COST_AAC_STEREO     3   // AAC stereo at 48 or 44.1 kHz
+#define ENCODER_COST_AAC_STEREO     2   // AAC stereo at 48 or 44.1 kHz
 #define ENCODER_COST_DEFAULT        2   // ALAC24, static pan
 
 static int

@@ -65,8 +65,6 @@
   settings file; a hand edit of the file is read at the next start
 - change: peer liveness in the built-in PTP is judged on the monotonic
   clock, so a step of the system clock no longer marks every peer stale
-- change: a stereo AAC encoder costs 3 of the encoder budget (was 2), so a
-  two-core small board admits two of them, or one beside an ALAC master
 
 ## Version 1.6.1 - 2026-11-22
 
